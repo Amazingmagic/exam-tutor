@@ -1,0 +1,30 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Secrets
+.env
+
+# Runtime data (uploaded PDFs, rendered images, job results)
+data/
+*.db
+
+# OS / editor
+.DS_Store
+.vscode/
+*.log
+
+# 本地备份
+.env.*
+!.env.example
+
+# 本地生成的安卓壳、APK 与个人运行脚本（请勿提交）
+frontend/android/
+frontend/capacitor.config.json
+*.apk
+tools/
+start-public.sh
+node_modules/

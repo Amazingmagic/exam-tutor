@@ -1,0 +1,364 @@
+"""今日强化与综合突击：选题、AI 出题、草稿保存与判卷。"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from . import figures, llm, llm_schemas, prompts, store
+from .db import transaction
+from .store import knowledge as knowledge_store
+from .store import mistakes as mistakes_store
+from .store import training as training_store
+
+logger = logging.getLogger(__name__)
+
+DAILY_COUNT = 10
+DAILY_KP_LIMIT = 5
+GENERATION_WORKERS = 4
+
+_daily_lock = threading.Lock()
+_comprehensive_lock = threading.Lock()
+_submit_lock = threading.Lock()
+
+
+class TrainingError(RuntimeError):
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
+def _resolve_student_id(user: dict) -> int | None:
+    if user.get("role") == "student":
+        return user.get("student_id")
+    students = store.list_students()
+    return int(students[0]["id"]) if students else None
+
+
+def _distribute_plan(kps: list[dict], total: int) -> list[dict]:
+    if not kps:
+        return []
+    base, rem = divmod(total, len(kps))
+    plan = []
+    for index, kp in enumerate(kps):
+        count = base + (1 if index < rem else 0)
+        if count <= 0:
+            continue
+        plan.append({
+            "knowledge_point_id": int(kp["id"]),
+            "knowledge_point": kp["name"],
+            "definition": kp.get("definition") or "",
+            "count": count,
+        })
+    return plan
+
+
+def start_daily(user: dict, *, regenerate: bool = False) -> dict:
+    day = training_store.today_key()
+    now = time.time()
+    with _daily_lock:
+        existing = training_store.get_daily_session(day)
+        if existing and not regenerate:
+            if existing["status"] in ("generating", "ready", "submitted"):
+                return existing
+            training_store.delete_session(existing["id"])
+        elif existing and regenerate:
+            training_store.delete_session(existing["id"])
+        training_store.delete_other_daily(day)
+        kps = knowledge_store.select_daily_knowledge_points(DAILY_KP_LIMIT, now)
+        if not kps:
+            raise TrainingError("暂无待复习错题，无法开始今日强化", 409)
+        plan = _distribute_plan(kps, DAILY_COUNT)
+        session = training_store.create_session(
+            kind="daily", day=day, plan=plan, created_by=user["id"], now=now,
+        )
+    _launch_generation(session["id"])
+    return training_store.get_session(session["id"]) or session
+
+
+def start_comprehensive(user: dict) -> dict:
+    now = time.time()
+    with _comprehensive_lock:
+        existing = training_store.get_comprehensive_session()
+        if existing:
+            if existing["status"] in ("generating", "ready"):
+                raise TrainingError("请先完成当前综合突击训练", 409)
+            training_store.delete_session(existing["id"])
+        kps = knowledge_store.select_all_pending_knowledge_points(now)
+        if not kps:
+            raise TrainingError("暂无待复习错题，无法开始综合突击训练", 409)
+        plan = _distribute_plan(kps, len(kps))
+        session = training_store.create_session(
+            kind="comprehensive", day="", plan=plan, created_by=user["id"], now=now,
+        )
+    _launch_generation(session["id"])
+    return training_store.get_session(session["id"]) or session
+
+
+def _launch_generation(session_id: str) -> None:
+    thread = threading.Thread(
+        target=_run_generation, args=(session_id,),
+        name=f"training-gen-{session_id[:6]}", daemon=True,
+    )
+    thread.start()
+
+
+def _pick_materials(total: int) -> list[dict | None]:
+    materials = store.list_materials()
+    if not materials:
+        return [None] * total
+    out: list[dict | None] = []
+    used: set[int] = set()
+    for _ in range(total):
+        material = store.pick_material(materials, exclude_ids=used)
+        if material:
+            out.append(material)
+            used.add(int(material["id"]))
+            if len(used) >= len(materials):
+                used.clear()
+        else:
+            out.append(None)
+    return out
+
+
+def _generate_one(index: int, kp: dict, material: dict | None, samples: list[dict]) -> dict:
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            res = llm.deepseek_json(
+                prompts.TRAINING_QUESTION_SYSTEM,
+                prompts.training_question_user(
+                    kp, material=material, sample_mistakes=samples,
+                    variant=index + attempt + 1,
+                ),
+                max_tokens=3000,
+            )
+            data = llm_schemas.validate_training_question(res)
+            figure_svg = ""
+            if data["needs_figure"] and data["figure_description"]:
+                try:
+                    figure_svg = figures.generate_figure_svg(
+                        data["figure_description"], data["stem"],
+                    )
+                except Exception:  # noqa: BLE001 - 配图失败不影响选择题
+                    logger.exception("训练题配图生成失败 index=%s", index)
+            return {
+                "id": f"q{index + 1}",
+                "index": index,
+                "knowledge_point_id": int(kp["knowledge_point_id"]),
+                "knowledge_point": kp["knowledge_point"],
+                "stem": data["stem"],
+                "options": data["options"],
+                "correct_option": data["correct_option"],
+                "analysis": data["analysis"],
+                "needs_figure": data["needs_figure"],
+                "figure_description": data["figure_description"],
+                "figure_svg": figure_svg,
+                "material_used": data["material_used"],
+            }
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            logger.warning("训练题生成校验失败 index=%s attempt=%s: %s", index, attempt + 1, exc)
+    raise RuntimeError(f"题目生成失败：{last_error}")
+
+
+def _run_generation(session_id: str) -> None:
+    try:
+        session = training_store.get_session(session_id)
+        if not session or session["status"] != "generating":
+            return
+        plan = session.get("plan") or []
+        slots: list[dict] = []
+        for item in plan:
+            for _ in range(int(item.get("count") or 0)):
+                slots.append(item)
+        if not slots:
+            raise RuntimeError("没有可出题的知识点")
+        materials = _pick_materials(len(slots))
+        samples_by_kp = {
+            int(item["knowledge_point_id"]): mistakes_store.list_all_mistakes_for_ai(
+                int(item["knowledge_point_id"]),
+            )
+            for item in plan
+        }
+        questions: list[dict | None] = [None] * len(slots)
+        with ThreadPoolExecutor(max_workers=GENERATION_WORKERS) as pool:
+            futures = {}
+            for index, (slot, material) in enumerate(zip(slots, materials)):
+                kp = {
+                    "knowledge_point_id": int(slot["knowledge_point_id"]),
+                    "knowledge_point": slot["knowledge_point"],
+                    "name": slot["knowledge_point"],
+                    "definition": slot.get("definition") or "",
+                }
+                future = pool.submit(
+                    _generate_one, index, kp, material,
+                    samples_by_kp.get(int(slot["knowledge_point_id"]), []),
+                )
+                futures[future] = index
+            for future, index in futures.items():
+                questions[index] = future.result()
+        clean_questions = [item for item in questions if item is not None]
+        if len(clean_questions) != len(slots):
+            raise RuntimeError("生成题目数量不完整")
+        training_store.mark_ready(session_id, clean_questions)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("训练题生成失败 session=%s", session_id)
+        training_store.mark_failed(session_id, str(exc) or "训练题生成失败")
+
+
+def _normalize_answers(questions: list[dict], answers: dict[str, str] | None) -> dict[str, str]:
+    if not isinstance(answers, dict):
+        raise TrainingError("答案格式不正确", 422)
+    valid_ids = {str(q["id"]) for q in questions}
+    clean: dict[str, str] = {}
+    for qid, option in answers.items():
+        key = str(qid)
+        if key not in valid_ids:
+            continue
+        value = str(option or "").strip().upper()
+        if value not in ("A", "B", "C", "D"):
+            raise TrainingError("选项不合法", 422)
+        clean[key] = value
+    return clean
+
+
+def save_answers(session_id: str, answers: dict[str, str]) -> dict:
+    session = training_store.get_session(session_id)
+    if not session:
+        raise TrainingError("训练不存在", 404)
+    if session["status"] != "ready":
+        raise TrainingError("当前训练已提交或尚未准备好", 409)
+    clean = _normalize_answers(session.get("questions") or [], answers)
+    updated = training_store.save_answers(session_id, clean)
+    return updated or session
+
+
+def _public_questions_and_result(session: dict) -> tuple[list[dict], dict | None]:
+    questions = session.get("questions") or []
+    answers = session.get("answers") or {}
+    submitted = session.get("status") == "submitted"
+    result = session.get("result") if submitted else None
+    per_question = {}
+    if result:
+        for item in result.get("questions") or []:
+            per_question[str(item.get("id"))] = item
+    out = []
+    for q in questions:
+        item = dict(q)
+        item["selected_option"] = answers.get(str(q["id"]))
+        if submitted:
+            detail = per_question.get(str(q["id"]), {})
+            item["is_correct"] = bool(detail.get("is_correct"))
+            if detail.get("archived_mistake_id"):
+                item["archived_mistake_id"] = detail["archived_mistake_id"]
+            if detail.get("merged"):
+                item["archived_merged"] = True
+        else:
+            item.pop("correct_option", None)
+            item.pop("analysis", None)
+            item.pop("needs_figure", None)
+        out.append(item)
+    return out, result
+
+
+def public_session(session: dict) -> dict:
+    questions, result = _public_questions_and_result(session)
+    return {
+        "id": session["id"],
+        "kind": session["kind"],
+        "day": session["day"],
+        "status": session["status"],
+        "error": session.get("error"),
+        "created_at": session["created_at"],
+        "updated_at": session["updated_at"],
+        "submitted_at": session.get("submitted_at"),
+        "questions": questions,
+        "answers": session.get("answers") or {},
+        "result": result,
+    }
+
+
+def submit_session(session_id: str, answers: dict[str, str], user: dict) -> dict:
+    with _submit_lock:
+        session = training_store.get_session(session_id)
+        if not session:
+            raise TrainingError("训练不存在", 404)
+        if session["status"] == "submitted":
+            raise TrainingError("这套训练已经提交，不能重复提交", 409)
+        if session["status"] != "ready":
+            raise TrainingError("训练尚未准备好或已失败", 409)
+        questions = session.get("questions") or []
+        clean = _normalize_answers(questions, answers)
+        missing = [str(q["id"]) for q in questions if str(q["id"]) not in clean]
+        if missing:
+            raise TrainingError("请完成全部题目后再提交", 422)
+
+        per_question: list[dict] = []
+        correct_count = 0
+        for q in questions:
+            qid = str(q["id"])
+            selected = clean[qid]
+            is_correct = selected == q["correct_option"]
+            if is_correct:
+                correct_count += 1
+            per_question.append({
+                "id": qid,
+                "selected_option": selected,
+                "correct_option": q["correct_option"],
+                "is_correct": is_correct,
+            })
+        total = len(questions)
+        result = {
+            "total": total,
+            "correct_count": correct_count,
+            "wrong_count": total - correct_count,
+            "score_percent": round(correct_count / total * 100) if total else 0,
+            "questions": per_question,
+        }
+
+        if session["kind"] == "daily":
+            by_kp: dict[int, list[dict]] = {}
+            for q, detail in zip(questions, per_question):
+                detail["_question"] = q
+                by_kp.setdefault(int(q["knowledge_point_id"]), []).append(detail)
+            student_id = _resolve_student_id(user)
+            now = time.time()
+            try:
+                with transaction():
+                    for kp_id, details in by_kp.items():
+                        all_correct = all(item["is_correct"] for item in details)
+                        knowledge_store.apply_training_result(kp_id, all_correct, now)
+                        if not all_correct:
+                            for item in details:
+                                if item["is_correct"]:
+                                    continue
+                                q = item["_question"]
+                                mistake_id, merged = mistakes_store.add_or_merge_training_mistake(
+                                    knowledge_point_id=kp_id,
+                                    knowledge_point=q["knowledge_point"],
+                                    student_id=student_id,
+                                    stem=q["stem"],
+                                    options=q["options"],
+                                    correct_option=q["correct_option"],
+                                    selected_option=item["selected_option"],
+                                    analysis=q.get("analysis") or "",
+                                    figure_description=q.get("figure_description") or "",
+                                    figure_svg=q.get("figure_svg") or "",
+                                    now=now,
+                                )
+                                item["archived_mistake_id"] = mistake_id
+                                item["merged"] = merged
+                    for item in per_question:
+                        item.pop("_question", None)
+                    updated = training_store.mark_submitted(session_id, clean, result, now)
+            except Exception:
+                logger.exception("今日强化提交处理失败 session=%s", session_id)
+                raise
+        else:
+            updated = training_store.mark_submitted(session_id, clean, result, time.time())
+        if not updated:
+            raise TrainingError("提交状态已变化，请刷新后重试", 409)
+        return updated
