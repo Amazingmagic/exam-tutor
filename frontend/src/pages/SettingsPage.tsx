@@ -314,7 +314,7 @@ export function SettingsPage() {
 
   return (
     <div data-tour="settings" className="mx-auto max-w-2xl space-y-5">
-      <PageHeader title="账号设置" description="管理当前账号、密码与家庭成员访问。" helpAnchor="account" />
+      <PageHeader title="账号设置" description="管理当前账号、密码与家庭成员访问；管理员和家长可维护应用题素材库。" helpAnchor="account" />
       <Card title="当前账号" icon="user">
         <div className="flex items-center gap-3">
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary-50 font-serif text-lg font-bold text-primary-700 dark:bg-primary-950/35 dark:text-primary-300">{user.username.slice(0, 1).toUpperCase()}</span>
@@ -332,7 +332,7 @@ export function SettingsPage() {
         </form>
       </Card>
       {user.role === 'admin' && <KnowledgeManager />}
-      {user.role === 'admin' && <MaterialManager />}
+      {user.role !== 'student' && <MaterialManager />}
       {user.role === 'admin' && <AdminUserManager />}
       {user.role === 'admin' && <InviteManager />}
       {user.role === 'admin' && <FeedbackManager />}

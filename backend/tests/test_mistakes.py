@@ -256,6 +256,49 @@ def test_parent_cannot_manage_knowledge_points(admin_client, monkeypatch):
     assert admin_client.post("/api/admin/knowledge-points", json={"name": "X"}).status_code == 403
 
 
+def test_parent_can_manage_materials_but_student_cannot(admin_client, monkeypatch):
+    child = _create_child(admin_client)
+    parent_user, parent_password = _make_parent(admin_client)
+    student_user, student_password = _make_student_account(admin_client, child["id"])
+
+    def fake_material_llm(system, user, *args, **kwargs):
+        if "背景素材卡" in system:
+            return {
+                "theme": "动画", "category": "熊出没",
+                "characters": ["熊大"], "locations": ["森林"],
+                "activities": ["寻宝"], "props": ["地图"],
+                "mixed_backgrounds": False, "warning": "",
+            }
+        raise AssertionError("unexpected LLM call")
+
+    monkeypatch.setattr(llm, "deepseek_json", fake_material_llm)
+    payload = {
+        "theme": "动画", "category": "熊出没",
+        "characters": ["熊大"], "locations": ["森林"],
+        "activities": ["寻宝"], "props": ["地图"],
+        "raw_examples": "熊大在森林里找地图。",
+    }
+
+    _login(admin_client, parent_user, parent_password)
+    assert admin_client.get("/api/admin/materials").json() == {"materials": []}
+    extracted = admin_client.post("/api/admin/materials/extract", json={"examples_text": payload["raw_examples"]})
+    assert extracted.status_code == 200, extracted.text
+    assert extracted.json()["draft"]["theme"] == "动画"
+    created = admin_client.post("/api/admin/materials", json=payload)
+    assert created.status_code == 201, created.text
+    material_id = created.json()["material"]["id"]
+    patched = admin_client.patch(f"/api/admin/materials/{material_id}", json={"category": "熊出没探险"})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["material"]["category"] == "熊出没探险"
+    assert admin_client.delete(f"/api/admin/materials/{material_id}").status_code == 200
+    assert admin_client.get("/api/admin/materials").json()["materials"] == []
+
+    _login(admin_client, student_user, student_password)
+    assert admin_client.get("/api/admin/materials").status_code == 403
+    assert admin_client.post("/api/admin/materials/extract", json={"examples_text": "x"}).status_code == 403
+    assert admin_client.post("/api/admin/materials", json=payload).status_code == 403
+
+
 def test_photo_extract_normalizes_knowledge_point_and_cleans_temp(admin_client, monkeypatch):
     _create_child(admin_client)
     monkeypatch.setattr(llm, "deepseek_json", _fake_normalize("排队问题"))

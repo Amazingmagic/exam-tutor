@@ -105,7 +105,7 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
 
 
 def require_teacher(user: dict = Depends(get_current_user)) -> dict:
-    """家长/管理员：试卷管理、判分修正等能力不对学生账号开放。"""
+    """家长/管理员通用能力（如应用题素材库维护）不对学生账号开放。"""
     if user["role"] == "student":
         raise HTTPException(403, "学生账号无此权限")
     return user

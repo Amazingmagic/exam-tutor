@@ -1,4 +1,4 @@
-"""管理员维护应用题素材库：粘贴例题 -> AI 提取分级词条背景卡 -> 确认入库。"""
+"""管理员和家长维护应用题素材库：粘贴例题 -> AI 提取分级词条背景卡 -> 确认入库。"""
 from __future__ import annotations
 
 import logging
@@ -43,12 +43,12 @@ def _clean_payload(fields: dict) -> dict:
 
 
 @router.get("")
-def list_materials(user: dict = Depends(auth.require_admin)):
+def list_materials(user: dict = Depends(auth.require_teacher)):
     return {"materials": store.list_materials()}
 
 
 @router.post("/extract")
-def extract_material(req: MaterialExtractRequest, user: dict = Depends(auth.require_admin)):
+def extract_material(req: MaterialExtractRequest, user: dict = Depends(auth.require_teacher)):
     text = req.examples_text.strip()
     if not text:
         raise HTTPException(422, "请粘贴例题")
@@ -64,7 +64,7 @@ def extract_material(req: MaterialExtractRequest, user: dict = Depends(auth.requ
 
 
 @router.post("", status_code=201)
-def create_material(req: MaterialRequest, user: dict = Depends(auth.require_admin)):
+def create_material(req: MaterialRequest, user: dict = Depends(auth.require_teacher)):
     data = _clean_payload(req.model_dump())
     for key, label in (("theme", "题材"), ("category", "品类"), ("raw_examples", "原始例题")):
         if key not in data:
@@ -80,7 +80,7 @@ def create_material(req: MaterialRequest, user: dict = Depends(auth.require_admi
 @router.patch("/{material_id}")
 def update_material(
     material_id: int, req: MaterialUpdateRequest,
-    user: dict = Depends(auth.require_admin),
+    user: dict = Depends(auth.require_teacher),
 ):
     if not store.get_material(material_id):
         raise HTTPException(404, "素材不存在")
@@ -94,7 +94,7 @@ def update_material(
 
 
 @router.delete("/{material_id}")
-def delete_material(material_id: int, user: dict = Depends(auth.require_admin)):
+def delete_material(material_id: int, user: dict = Depends(auth.require_teacher)):
     if not store.delete_material(material_id):
         raise HTTPException(404, "素材不存在")
     return {"ok": True}
