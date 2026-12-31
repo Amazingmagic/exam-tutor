@@ -83,7 +83,7 @@ export const ONBOARDING_SLIDES: Record<GuideRole, OnboardingSlide[]> = {
         { icon: 'sparkles', title: '今日强化', text: '每天 10 道选择题，按知识点到期和错题数量自动组卷。' },
         { icon: 'bookmark', title: '错题本', text: '浏览、重做、查看讲解和配图，支持举一反三换一批。' },
         { icon: 'target', title: '综合突击', text: '考前每个待复习知识点出 1 题，只当模拟测试。' },
-        { icon: 'book', title: '素材库', text: '管理员维护背景素材，训练和举一反三自动随机使用。' },
+        { icon: 'book', title: '素材库', text: '管理员在「账号设置」粘贴同一背景的例题，AI 提取背景卡；今日强化和举一反三会按权重随机使用。' },
       ],
     },
     {
@@ -171,7 +171,7 @@ export const TOUR_STEPS: Record<GuideRole, TourStep[]> = {
     },
     {
       id: 'tour-settings', path: '/settings', title: '账号、知识点词典与素材库',
-      description: '管理员可以在这里维护知识点词典、应用题素材库、家长账号和邀请码。',
+      description: '管理员可以在这里维护知识点词典、应用题素材库（粘贴同一背景例题 → AI 提取背景卡 → 核对入库）、家长账号和邀请码。',
       selectors: ['[data-tour="settings"]'], guideAnchor: 'teacher-settings',
     },
   ],
@@ -264,18 +264,27 @@ export const GUIDE_SECTIONS: GuideSection[] = [
     id: 'teacher-settings', role: 'teacher', category: 'advanced',
     title: '管理员：知识点词典与应用题素材库',
     summary: '维护知识点和素材库背景卡，让 AI 出题更贴合孩子。',
-    keywords: ['管理员', '知识点', '词典', '合并', '素材库', '应用题', '背景', '设置'],
+    keywords: ['管理员', '知识点', '词典', '合并', '素材库', '应用题', '背景', '设置', '例题', '题材', '品类'],
     blocks: [
-      { type: 'text', text: '在「账号设置」中，管理员可以维护知识点词典、应用题素材库、家庭成员账号和邀请码。' },
+      { type: 'text', text: '在「账号设置」中，管理员可以维护知识点词典、应用题素材库、家庭成员账号和邀请码。素材库用于给今日强化和错题讲解的「举一反三」提供生活化背景。' },
       { type: 'list', title: '知识点词典', items: [
         '标准名称、别名、数学思想/判别标准；AI 归纳时优先复用。',
         '合并知识点时错题迁到目标知识点，源知识点删除；任意一方到期则合并后立即到期，连续掌握次数清零。',
         '仍有错题引用的知识点不能直接删除，需要先合并或改挂错题。',
       ] },
-      { type: 'list', title: '应用题素材库', items: [
-        '粘贴同一背景的例题，AI 提取题材、品类、人物、地点、活动/道具等分级词条。',
-        '素材越新权重越高；今日强化和举一反三会按现有权重随机抽取背景。',
+      { type: 'steps', title: '应用题素材库怎么用', items: [
+        '进入「账号设置 → 应用题素材库」，一次粘贴围绕同一背景（同一部动画、游戏、运动或生活场景）的若干道例题，可以带答案；一次提交只对应一张背景卡。',
+        '点击「AI 提取背景卡」，AI 会归纳题材、品类、人物、地点、活动/事件和可用道具元素；如果提示疑似混有多个背景，建议拆开分别入库。',
+        '核对并修改提取出的词条和原始例题，点击「确认入库」。入库后可在列表中编辑或删除；删除素材不会影响已经生成的讲解。',
+        '之后生成今日强化题和「举一反三」时会自动抽取背景卡，不需要在题目里手动选择素材。',
       ] },
+      { type: 'list', title: '素材库生效规则', items: [
+        '今日强化出题和错题讲解的「举一反三」会按现有权重随机抽取背景卡；素材越新权重越高，旧素材随时间衰减但保留基础权重。',
+        '同一套今日强化会尽量不重复使用同一张背景卡；举一反三每次生成或换一批时重新抽取。',
+        '今日强化中纯算术题和图形题保持素题面；没有素材或 AI 判断背景不适合该知识点时，会退回普通题面。',
+        '只有管理员可以新增、编辑、删除素材；家长和学生直接使用生成结果。',
+      ] },
+      { type: 'note', title: '什么样的素材更好用', text: '每个背景准备 3～5 道同题材例题即可；人物、地点、活动和道具写得越具体，生成的应用题越贴合孩子的兴趣。', tone: 'info' },
       { type: 'links', links: [{ label: '打开账号设置', to: '/settings', icon: 'settings' }] },
     ],
   },
@@ -374,7 +383,8 @@ export const LEARNING_CHECKLIST: Record<GuideRole, ChecklistItem[]> = {
     { id: 'teacher-check-mistake', title: '添加并检查一道错题', description: '确认 AI 归纳的知识点符合题意。', sectionId: 'teacher-mistakes' },
     { id: 'teacher-check-daily', title: '完成一次今日强化', description: '理解到期和错题数量如何影响选题。', sectionId: 'teacher-daily' },
     { id: 'teacher-check-review', title: '了解错题复习与到期', description: '知道手动复习和知识点到期的区别。', sectionId: 'review-plan' },
-    { id: 'teacher-check-security', title: '检查账号与隐私', description: '知道如何重置密码和素材库位置。', sectionId: 'account-security' },
+    { id: 'teacher-check-materials', title: '添加一份应用题素材', description: '在「账号设置 → 应用题素材库」粘贴同一背景例题，提取并核对入库。', sectionId: 'teacher-settings' },
+    { id: 'teacher-check-security', title: '检查账号与隐私', description: '知道如何重置密码并了解隐私边界。', sectionId: 'account-security' },
   ],
   student: [
     { id: 'student-check-login', title: '用自己的账号登录', description: '看到自己的错题和今日强化。', sectionId: 'student-quickstart' },
@@ -419,6 +429,13 @@ export const FAQ_ITEMS: FaqItem[] = [
     answer: '综合突击定位是考前模拟测试，只判卷展示结果，不写入错题库、不更新知识点到期，也不计入统计。考完后请家长把真实考试错题手动录入。',
     details: ['同一时间只能有一套未提交的综合突击试卷，不能放弃重开，必须提交后才能开始新一套。'],
     keywords: ['综合突击', '模拟', '错题本', '统计', '提交'],
+  },
+  {
+    id: 'faq-materials', role: 'all',
+    question: '应用题素材库是做什么的？必须配置吗？',
+    answer: '素材库用于让今日强化和「举一反三」抽取孩子熟悉的背景（动画、游戏、运动、生活等）来包装应用题。它不是必填项：没有素材时会生成普通应用题，纯算术和图形题保持素题面。',
+    details: ['素材由管理员在「账号设置 → 应用题素材库」中粘贴同一背景的例题，AI 提取背景卡并核对入库。', '素材越新权重越高，旧素材会随时间衰减；删除素材不影响已有讲解。'],
+    keywords: ['素材', '素材库', '背景', '应用题', '今日强化', '举一反三'],
   },
   {
     id: 'faq-mastered', role: 'all',
