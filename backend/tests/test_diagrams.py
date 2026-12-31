@@ -30,8 +30,8 @@ def _fake_diagram_llm(calls: list[dict] | None = None):
                     {
                         "id": f"b{index + 1}",
                         "label": blank["label"],
-                        "x": 40 + index * 90,
-                        "y": 80,
+                        "x": 20 + (index % 5) * 88,
+                        "y": 30 + (index // 5) * 58,
                         "width": 60,
                         "height": 40,
                         "answer": blank["answer"],
@@ -296,3 +296,19 @@ def test_training_diagram_generation_grade_and_archive(admin_client, monkeypatch
     assert archived_fill["student_answer"] == "①=99"
     assert archived_fill["correct_answer"] == "①=8"
     assert knowledge_store.get_knowledge_point(kp["id"])["streak"] == 0
+
+
+def test_diagram_allows_more_than_eight_blanks(admin_client, monkeypatch):
+    monkeypatch.setattr(llm, "deepseek_json", _fake_diagram_llm())
+    answers = [str(index + 1) for index in range(10)]
+    response = admin_client.post("/api/mistakes/diagram-preview", json={
+        "description": "一个十空数阵图",
+        "stem": "在图中填上合适的数",
+        "answers": answers,
+    })
+    assert response.status_code == 200, response.text
+    diagram = response.json()["diagram"]
+    assert len(diagram["blanks"]) == 10
+    assert [blank["answer"] for blank in diagram["blanks"]] == answers
+    assert diagram["blanks"][0]["label"] == "①"
+    assert diagram["blanks"][9]["label"] == "⑩"

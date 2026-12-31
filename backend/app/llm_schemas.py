@@ -288,7 +288,7 @@ class TrainingQuestionSchema(_Model):
     needs_figure: bool = False
     figure_description: str = Field(default="", max_length=1000)
     diagram_description: str = Field(default="", max_length=1000)
-    blanks: list[TrainingBlankSpecSchema] = Field(default_factory=list, max_length=8)
+    blanks: list[TrainingBlankSpecSchema] = Field(default_factory=list)
     diagram: dict | None = None
     material_used: bool = False
 
@@ -370,8 +370,6 @@ class TrainingQuestionSchema(_Model):
             return []
         if not isinstance(value, list):
             raise ValueError("blanks 必须是数组")
-        if len(value) > 8:
-            raise ValueError("图形填空题最多 8 个空")
         return value
 
     @field_validator("needs_figure", "material_used", mode="before")
@@ -379,12 +377,14 @@ class TrainingQuestionSchema(_Model):
     def clean_flag(cls, value):
         return _clean_bool(value)
 
-    def _normalize_blank_labels(self, minimum: int, maximum: int, label: str) -> None:
-        if len(self.blanks) < minimum or len(self.blanks) > maximum:
+    def _normalize_blank_labels(self, minimum: int, maximum: int | None, label: str) -> None:
+        if len(self.blanks) < minimum or (maximum is not None and len(self.blanks) > maximum):
+            if maximum is None:
+                raise ValueError(f"{label}至少需要 {minimum} 个空")
             raise ValueError(f"{label}必须包含 {minimum}～{maximum} 个空")
         seen_labels: set[str] = set()
         for index, blank in enumerate(self.blanks):
-            blank_label = blank.label or _BLANK_LABELS[index % len(_BLANK_LABELS)]
+            blank_label = blank.label or _default_blank_label(index)
             while blank_label in seen_labels:
                 blank_label = f"{blank_label}{index + 1}"
             blank.label = blank_label
@@ -393,7 +393,7 @@ class TrainingQuestionSchema(_Model):
     @model_validator(mode="after")
     def validate_by_type(self):
         if self.question_type == "diagram_fill":
-            self._normalize_blank_labels(1, 8, "图形填空题")
+            self._normalize_blank_labels(1, None, "图形填空题")
             if not self.diagram_description:
                 raise ValueError("图形填空题必须填写 diagram_description")
             self.options = None
@@ -477,7 +477,11 @@ def validate_svg(data: dict) -> str:
     return validate_svg_text(data.get("svg"))
 
 
-_BLANK_LABELS = "①②③④⑤⑥⑦⑧"
+_BLANK_LABELS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+
+
+def _default_blank_label(index: int) -> str:
+    return _BLANK_LABELS[index] if index < len(_BLANK_LABELS) else f"({index + 1})"
 
 
 class DiagramBlankSchema(_Model):
@@ -512,13 +516,13 @@ class DiagramBlankSchema(_Model):
 
 class DiagramSchema(_Model):
     svg: str = Field(min_length=1, max_length=20000)
-    blanks: list[DiagramBlankSchema] = Field(min_length=1, max_length=8)
+    blanks: list[DiagramBlankSchema] = Field(min_length=1)
 
     @field_validator("blanks", mode="before")
     @classmethod
     def require_blanks(cls, value):
         if not isinstance(value, list) or not value:
-            raise ValueError("图形填空必须包含 1～8 个空")
+            raise ValueError("图形填空至少需要 1 个空")
         return value
 
     @model_validator(mode="after")
@@ -535,7 +539,7 @@ class DiagramSchema(_Model):
                 blank_id = f"{blank_id}_{index + 1}"
             blank.id = blank_id
             seen_ids.add(blank_id)
-            label = blank.label or _BLANK_LABELS[index % len(_BLANK_LABELS)]
+            label = blank.label or _default_blank_label(index)
             while label in seen_labels:
                 label = f"{label}{index + 1}"
             blank.label = label

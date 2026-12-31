@@ -20,7 +20,7 @@ function diagramSignature(description: string, answers: string[]): string {
 }
 
 function parseBlankAnswers(text: string): string[] {
-  return text.split(/\r?\n/).map((item) => item.trim()).filter(Boolean).slice(0, 8)
+  return text.split(/\r?\n/).map((item) => item.trim()).filter(Boolean)
 }
 
 export function SingleMistakeDialog({
@@ -97,10 +97,6 @@ export function SingleMistakeDialog({
     }
     if (answers.length === 0) {
       toast('请填写每个空的答案，每行一个', 'error')
-      return
-    }
-    if (answers.length > 8) {
-      toast('最多支持 8 个空', 'error')
       return
     }
     setGeneratingDiagram(true)
@@ -308,7 +304,7 @@ export function SingleMistakeDialog({
             </p>
           </div>
           <label className="block text-sm font-medium text-ink2">各空答案（每行一个）
-            <span className="ml-1 text-xs font-normal text-dim">按图中从左到右、从上到下顺序，最多 8 个</span>
+            <span className="ml-1 text-xs font-normal text-dim">按图中从左到右、从上到下顺序，每行一个</span>
             <textarea
               value={blankAnswers}
               onChange={(event) => setBlankAnswers(event.target.value)}

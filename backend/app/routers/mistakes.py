@@ -172,10 +172,8 @@ def preview_diagram(
         raise HTTPException(422, "请先填写图形描述")
     if not answers:
         raise HTTPException(422, "请至少填写 1 个空的答案")
-    if len(answers) > 8:
-        raise HTTPException(422, "图形填空最多支持 8 个空")
     specs = [
-        {"label": diagrams.BLANK_LABELS[index % len(diagrams.BLANK_LABELS)], "answer": answer}
+        {"label": diagrams.blank_label(index), "answer": answer}
         for index, answer in enumerate(answers)
     ]
     try:

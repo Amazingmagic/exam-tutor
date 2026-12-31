@@ -91,7 +91,7 @@ class FigurePreviewRequest(BaseModel):
 class DiagramPreviewRequest(BaseModel):
     description: str = Field(min_length=1, max_length=2000)
     stem: str | None = Field(default=None, max_length=10000)
-    answers: list[str] = Field(min_length=1, max_length=8)
+    answers: list[str] = Field(min_length=1)
 
 
 class MistakeUpdateRequest(BaseModel):

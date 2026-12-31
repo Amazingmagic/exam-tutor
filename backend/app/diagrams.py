@@ -9,7 +9,11 @@ from . import llm, llm_schemas, prompts
 
 logger = logging.getLogger(__name__)
 
-BLANK_LABELS = "①②③④⑤⑥⑦⑧"
+BLANK_LABELS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+
+
+def blank_label(index: int) -> str:
+    return BLANK_LABELS[index] if index < len(BLANK_LABELS) else f"({index + 1})"
 
 
 def normalize_answer(value: object) -> str:
@@ -110,13 +114,13 @@ def generate_diagram_fill(
     """让模型生成带空位的 SVG 和坐标；答案以调用方给定的空格列表为准。"""
     specs = []
     seen_labels: set[str] = set()
-    for index, item in enumerate(blanks[:8]):
+    for index, item in enumerate(blanks):
         answer = str(item.get("answer") or "").strip()
         if not answer:
             raise llm_schemas.LLMSchemaError("每个空都必须提供答案")
         label = str(item.get("label") or "").strip()
         if not label:
-            label = BLANK_LABELS[index % len(BLANK_LABELS)]
+            label = blank_label(index)
         while label in seen_labels:
             label = f"{label}{index + 1}"
         seen_labels.add(label)
