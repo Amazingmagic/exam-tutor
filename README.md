@@ -149,10 +149,10 @@ cd frontend && npm run build && cd ..
 发布正式版本时，请先同步修改 `frontend/package.json`（以及 `frontend/package-lock.json` 中的版本号），提交后创建同名带注释标签并推送，例如：
 
 ```bash
-git tag -a v1.3.5 -m "AI错题训练 v1.3.5
+git tag -a v1.3.6 -m "AI错题训练 v1.3.6
 
 - 更新版本说明"
-git push origin v1.3.5
+git push origin v1.3.6
 ```
 
 工作流会构建 APK 并自动发布 GitHub Release，站内下载页 `/download` 与 APP 内更新检查会自动读取新版本。APP 内「下载更新」在原生端会交给系统浏览器下载，安装前请确认 APK 版本号确实高于当前版本；若旧包使用了不同的签名，首次需要先卸载旧版再安装新版，之后更新即可直接覆盖安装。
