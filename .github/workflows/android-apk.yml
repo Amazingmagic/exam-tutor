@@ -118,10 +118,18 @@ jobs:
       - name: Verify APK
         working-directory: frontend/android
         run: |
+          set -euo pipefail
           APK=app/build/outputs/apk/debug/app-debug.apk
           BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)
           "$BT/aapt" dump badging "$APK" | head -n 1
-          "$BT/apksigner" verify --print-certs "$APK" | grep -E 'Signer #1 certificate (DN|SHA-256)'
+          "$BT/apksigner" verify --print-certs "$APK" 2>&1 | head -n 6
+          if [ -f app/examtutor.keystore ]; then
+            EXPECTED=$(keytool -list -v -keystore app/examtutor.keystore -storepass android -alias androiddebugkey 2>/dev/null | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d ': ' | tr 'A-F' 'a-f')
+            ACTUAL=$("$BT/apksigner" verify --print-certs "$APK" 2>/dev/null | sed -n 's/.*SHA-256 digest: //p' | head -n 1)
+            echo "expected signer: $EXPECTED"
+            echo "actual signer:   $ACTUAL"
+            test "$EXPECTED" = "$ACTUAL"
+          fi
 
       # GitHub Release 资产不支持非 ASCII 文件名（会被改成 default.apk），
       # 用 ASCII 名上传；服务器下载接口会以「AI错题训练-{版本}.apk」下发
