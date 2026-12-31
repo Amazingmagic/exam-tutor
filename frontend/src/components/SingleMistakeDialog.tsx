@@ -106,6 +106,9 @@ export function SingleMistakeDialog({
       setPreviewDiagramValues({})
       setDiagramGeneratedFor(diagramSignature(description, answers))
       setCorrectAnswer(formatCorrectAnswers(generated))
+      // 题目配图与可交互图形复用同一张 SVG，避免两套布局不一致
+      setFigureSvg(generated.svg)
+      setFigureSvgFor(description)
       toast('已生成可交互图形，可在预览中直接试填')
     } catch (error) {
       toast(error instanceof ApiError ? error.message : '图形生成失败，请稍后重试', 'error')
@@ -277,23 +280,29 @@ export function SingleMistakeDialog({
             <span className="ml-1 text-xs font-normal text-dim">拍照识别会自动提取；填写后会为题目和「举一反三」生成新配图</span>
             <textarea value={figureDescription} onChange={(event) => setFigureDescription(event.target.value)} rows={2} maxLength={2000} className="input mt-1" placeholder="如：树上有 3 只小鸟，地上有 2 只小鸟（选填）" />
           </label>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={!figureDescription.trim() || generatingFigure}
-              onClick={() => void generateFigure()}
-              className="btn-outline px-3 py-1.5 text-xs"
-            >
-              {generatingFigure ? '正在生成配图…' : figureSvg ? '重新生成配图' : '生成配图预览'}
-            </button>
-            {figureSvg && figureSvgFor !== figureDescription.trim() && (
-              <span className="text-xs text-amber-700 dark:text-amber-300">配图描述已修改，可点「重新生成配图」更新预览</span>
-            )}
-          </div>
-          {figureSvg && (
-            <div className="overflow-hidden rounded-lg border border-line/50 bg-white p-2">
-              <img src={svgDataUrl(figureSvg)} alt="配图预览" className="mx-auto max-h-56 w-auto" />
-            </div>
+          {diagram ? (
+            <p className="text-xs leading-5 text-dim">当前已使用下方可交互图形作为题目配图（同一张 SVG），避免普通配图与交互图形布局不一致；移除交互图形后可重新生成普通配图。</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!figureDescription.trim() || generatingFigure}
+                  onClick={() => void generateFigure()}
+                  className="btn-outline px-3 py-1.5 text-xs"
+                >
+                  {generatingFigure ? '正在生成配图…' : figureSvg ? '重新生成配图' : '生成配图预览'}
+                </button>
+                {figureSvg && figureSvgFor !== figureDescription.trim() && (
+                  <span className="text-xs text-amber-700 dark:text-amber-300">配图描述已修改，可点「重新生成配图」更新预览</span>
+                )}
+              </div>
+              {figureSvg && (
+                <div className="overflow-hidden rounded-lg border border-line/50 bg-white p-2">
+                  <img src={svgDataUrl(figureSvg)} alt="配图预览" className="mx-auto max-h-56 w-auto" />
+                </div>
+              )}
+            </>
           )}
         </div>
         <div className="space-y-3 rounded-xl border border-primary-200/70 bg-primary-50/40 p-3 dark:border-primary-900/50 dark:bg-primary-900/10">

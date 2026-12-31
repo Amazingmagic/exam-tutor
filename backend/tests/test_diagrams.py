@@ -312,3 +312,15 @@ def test_diagram_allows_more_than_eight_blanks(admin_client, monkeypatch):
     assert [blank["answer"] for blank in diagram["blanks"]] == answers
     assert diagram["blanks"][0]["label"] == "①"
     assert diagram["blanks"][9]["label"] == "⑩"
+
+
+def test_validate_diagram_supports_wide_canvas():
+    wide_svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320"><rect x="10" y="10" width="700" height="300" fill="none" stroke="#334155"/></svg>'
+    diagram = llm_schemas.validate_diagram({
+        "svg": wide_svg,
+        "blanks": [
+            {"label": "①", "x": 600, "y": 100, "width": 56, "height": 36, "answer": "3"},
+        ],
+    })
+    assert diagram["blanks"][0]["label"] == "①"
+    assert diagram["blanks"][0]["x"] == 600

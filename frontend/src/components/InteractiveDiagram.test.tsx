@@ -32,3 +32,18 @@ it('shows read-only values with correctness colors', () => {
   expect(screen.getByLabelText('空格 ①：3')).toHaveClass('border-emerald-500')
   expect(screen.getByLabelText('空格 ②：9')).toHaveClass('border-rose-500')
 })
+
+it('supports wide canvases with horizontal scroll and dense input sizing', () => {
+  const wideDiagram = {
+    svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320"></svg>',
+    blanks: Array.from({ length: 9 }, (_, index) => ({
+      id: `b${index + 1}`, label: String(index + 1),
+      x: 20 + index * 75, y: 100, width: 50, height: 32,
+    })),
+  }
+  render(<InteractiveDiagram diagram={wideDiagram} values={{}} />)
+  const group = screen.getByRole('group', { name: '图形填空题' })
+  expect(group).toHaveStyle({ maxWidth: '720px', minWidth: '612px', aspectRatio: '720 / 320' })
+  expect(group.parentElement).toHaveClass('overflow-x-auto')
+  expect(screen.getByLabelText('空格 1')).toHaveClass('text-[11px]')
+})
