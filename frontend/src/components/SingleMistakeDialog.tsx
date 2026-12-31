@@ -1,16 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { api, ApiError } from '../api'
-import type { Mistake, SingleMistakeInput } from '../types'
+import type { DiagramData, Mistake, SingleMistakeInput } from '../types'
 import { invalidateLearningData } from '../utils/query'
+import { formatCorrectAnswers } from '../utils/diagram'
 import { optionsText, parseOptions } from '../utils/paperOptions'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
+import { InteractiveDiagram } from './InteractiveDiagram'
 import { Spinner } from './Spinner'
 import { useToast } from './Toast'
 
 function svgDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+function diagramSignature(description: string, answers: string[]): string {
+  return `${description.trim()}\n${answers.map((item) => item.trim()).join("\n")}`
+}
+
+function parseBlankAnswers(text: string): string[] {
+  return text.split(/\r?\n/).map((item) => item.trim()).filter(Boolean).slice(0, 8)
 }
 
 export function SingleMistakeDialog({
@@ -42,6 +52,20 @@ export function SingleMistakeDialog({
   const [figureSvg, setFigureSvg] = useState(initial?.mistake.figure_svg ?? '')
   const [figureSvgFor, setFigureSvgFor] = useState(initial?.mistake.figure_description ?? '')
   const [generatingFigure, setGeneratingFigure] = useState(false)
+  const [diagram, setDiagram] = useState<DiagramData | null>(initial?.mistake.diagram ?? null)
+  const [blankAnswers, setBlankAnswers] = useState(
+    (initial?.mistake.diagram?.blanks ?? []).map((blank) => blank.answer ?? '').join('\n'),
+  )
+  const [diagramGeneratedFor, setDiagramGeneratedFor] = useState(
+    initial?.mistake.diagram
+      ? diagramSignature(
+          initial.mistake.figure_description ?? '',
+          (initial.mistake.diagram.blanks ?? []).map((blank) => blank.answer ?? ''),
+        )
+      : '',
+  )
+  const [previewDiagramValues, setPreviewDiagramValues] = useState<Record<string, string>>({})
+  const [generatingDiagram, setGeneratingDiagram] = useState(false)
 
   const knowledge = useQuery({
     queryKey: ['knowledge-points-admin'],
@@ -64,6 +88,42 @@ export function SingleMistakeDialog({
     }
   }
 
+  async function generateDiagram() {
+    const description = figureDescription.trim()
+    const answers = parseBlankAnswers(blankAnswers)
+    if (!description) {
+      toast('请先填写题目配图描述', 'error')
+      return
+    }
+    if (answers.length === 0) {
+      toast('请填写每个空的答案，每行一个', 'error')
+      return
+    }
+    if (answers.length > 8) {
+      toast('最多支持 8 个空', 'error')
+      return
+    }
+    setGeneratingDiagram(true)
+    try {
+      const { diagram: generated } = await api.previewDiagram(description, stem, answers)
+      setDiagram(generated)
+      setPreviewDiagramValues({})
+      setDiagramGeneratedFor(diagramSignature(description, answers))
+      setCorrectAnswer(formatCorrectAnswers(generated))
+      toast('已生成可交互图形，可在预览中直接试填')
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : '图形生成失败，请稍后重试', 'error')
+    } finally {
+      setGeneratingDiagram(false)
+    }
+  }
+
+  function removeDiagram() {
+    setDiagram(null)
+    setPreviewDiagramValues({})
+    setDiagramGeneratedFor('')
+  }
+
   async function recognize(picked: File | null) {
     if (!picked) return
     if (!picked.type.startsWith('image/')) {
@@ -75,6 +135,9 @@ export function SingleMistakeDialog({
     setExtractHint('')
     setFigureSvg('')
     setFigureSvgFor('')
+    setDiagram(null)
+    setPreviewDiagramValues({})
+    setDiagramGeneratedFor('')
     try {
       const { draft } = await api.extractMistake(picked)
       if (draft.stem) setStem(draft.stem)
@@ -113,26 +176,35 @@ export function SingleMistakeDialog({
     onError: (error) => toast(error instanceof ApiError ? error.message : '保存失败，请重试', 'error'),
   })
 
+  const currentDiagramSignature = diagramSignature(figureDescription, parseBlankAnswers(blankAnswers))
+  const diagramStale = !!diagram && diagramGeneratedFor !== currentDiagramSignature
+
   function submit() {
     const parsed = parseOptions(options)
     setOptionsError(parsed.error)
     if (parsed.error) return
+    if (diagram && diagramStale) {
+      toast('图形描述或空格答案已修改，请重新生成可交互图形后再保存', 'error')
+      return
+    }
     const input: SingleMistakeInput = {
       stem: stem.trim(),
-      type: qtype.trim() || null,
+      type: qtype.trim() || (diagram ? '图形填空' : null),
       options: parsed.options,
       student_answer: studentAnswer.trim() || null,
-      correct_answer: correctAnswer.trim() || null,
+      correct_answer: diagram ? formatCorrectAnswers(diagram) : (correctAnswer.trim() || null),
       knowledge_point: knowledgePoint.trim() || null,
       figure_description: figureDescription.trim() || null,
     }
+    if (diagram) input.diagram = diagram
+    else if (editing && initial?.mistake.diagram) input.diagram = null
     if (editing && isAdmin && knowledgePointId && knowledgePointId !== initial?.mistake.knowledge_point_id) {
       input.knowledge_point_id = knowledgePointId
     }
     save.mutate(input)
   }
 
-  const busy = save.isPending || extracting
+  const busy = save.isPending || extracting || generatingDiagram
   const canSubmit = !!stem.trim() && !busy
 
   return (
@@ -225,6 +297,59 @@ export function SingleMistakeDialog({
           {figureSvg && (
             <div className="overflow-hidden rounded-lg border border-line/50 bg-white p-2">
               <img src={svgDataUrl(figureSvg)} alt="配图预览" className="mx-auto max-h-56 w-auto" />
+            </div>
+          )}
+        </div>
+        <div className="space-y-3 rounded-xl border border-primary-200/70 bg-primary-50/40 p-3 dark:border-primary-900/50 dark:bg-primary-900/10">
+          <div>
+            <p className="text-sm font-semibold text-primary-700 dark:text-primary-300">可交互图形填空（可选）</p>
+            <p className="mt-0.5 text-xs leading-5 text-ink2">
+              适合“在图形中填数/填空”的题：先填写上面的配图描述，再按顺序每行填写一个空的答案，AI 会生成可在图中直接填写的空格；保存后错题本会自动检查。
+            </p>
+          </div>
+          <label className="block text-sm font-medium text-ink2">各空答案（每行一个）
+            <span className="ml-1 text-xs font-normal text-dim">按图中从左到右、从上到下顺序，最多 8 个</span>
+            <textarea
+              value={blankAnswers}
+              onChange={(event) => setBlankAnswers(event.target.value)}
+              rows={3}
+              className="input mt-1 font-mono"
+              placeholder={'例如：\n3\n5'}
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!figureDescription.trim() || !blankAnswers.trim() || generatingDiagram}
+              onClick={() => void generateDiagram()}
+              className="btn-primary px-3 py-1.5 text-xs"
+            >
+              {generatingDiagram ? '正在生成图形…' : diagram ? '重新生成可交互图形' : '生成可交互图形'}
+            </button>
+            {diagram && (
+              <button type="button" disabled={generatingDiagram} onClick={removeDiagram} className="btn-ghost px-3 py-1.5 text-xs">
+                移除交互图形
+              </button>
+            )}
+            {diagram && diagramStale && (
+              <span className="text-xs text-amber-700 dark:text-amber-300">描述或答案已修改，请重新生成后再保存</span>
+            )}
+          </div>
+          {diagram && (
+            <div className="space-y-2">
+              <InteractiveDiagram
+                diagram={diagram}
+                values={previewDiagramValues}
+                onChange={(blankId, value) => setPreviewDiagramValues((old) => ({ ...old, [blankId]: value }))}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-dim">预览：可以直接在空格里试填；保存后错题本会按这些空自动判分。</span>
+                {Object.keys(previewDiagramValues).length > 0 && (
+                  <button type="button" onClick={() => setPreviewDiagramValues({})} className="text-xs text-primary-700 underline underline-offset-4 dark:text-primary-300">
+                    清空试填
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

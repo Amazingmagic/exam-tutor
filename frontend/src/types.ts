@@ -85,6 +85,31 @@ export interface KnowledgePoint {
   weight?: number
 }
 
+export interface DiagramBlank {
+  id: string
+  label: string
+  x: number
+  y: number
+  width: number
+  height: number
+  answer?: string
+}
+
+export interface DiagramData {
+  svg: string
+  blanks: DiagramBlank[]
+}
+
+export interface DiagramBlankResult {
+  id: string
+  label: string
+  user_answer: string
+  correct_answer: string
+  is_correct: boolean
+}
+
+export type TrainingAnswerValue = string | Record<string, string>
+
 export interface ReviewAttempt {
   id?: number
   action?: 'attempt' | 'mastered' | 'reopen' | 'training_wrong' | string
@@ -113,6 +138,7 @@ export interface Mistake {
   correct_answer?: string | null
   figure_description?: string | null
   figure_svg?: string | null
+  diagram?: DiagramData | null
   explanation: Explanation | null
   explain_state: ExplainState
   review_status?: 'open' | 'mastered' | string
@@ -146,6 +172,7 @@ export interface SingleMistakeInput {
   knowledge_point?: string | null
   knowledge_point_id?: number | null
   figure_description?: string | null
+  diagram?: DiagramData | null
 }
 
 export interface Student {
@@ -205,14 +232,18 @@ export interface TrainingQuestion {
   index: number
   knowledge_point_id: number
   knowledge_point: string
+  question_type?: 'single_choice' | 'diagram_fill'
   stem: string
   options: Record<string, string>
   figure_description?: string
   figure_svg?: string
+  diagram?: DiagramData | null
   material_used?: boolean
   needs_figure?: boolean
   selected_option?: string | null
+  selected_answers?: Record<string, string>
   correct_option?: string
+  blank_results?: DiagramBlankResult[]
   analysis?: string
   is_correct?: boolean
   archived_mistake_id?: number
@@ -221,8 +252,11 @@ export interface TrainingQuestion {
 
 export interface TrainingResultQuestion {
   id: string
-  selected_option: string
-  correct_option: string
+  question_type?: 'single_choice' | 'diagram_fill'
+  selected_option?: string
+  selected_answers?: Record<string, string>
+  blank_results?: DiagramBlankResult[]
+  correct_option?: string
   is_correct: boolean
   archived_mistake_id?: number
   merged?: boolean
@@ -246,7 +280,7 @@ export interface TrainingSession {
   updated_at: number
   submitted_at?: number | null
   questions: TrainingQuestion[]
-  answers: Record<string, string>
+  answers: Record<string, TrainingAnswerValue>
   result: TrainingResult | null
 }
 

@@ -755,12 +755,17 @@ def _v17(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM idempotency_keys")
 
 
+def _v18(conn: sqlite3.Connection) -> None:
+    """错题图形填空：保存可交互 SVG 配图的空位坐标与答案。"""
+    _add_column_if_missing(conn, "mistakes", "diagram_json", "TEXT")
+
+
 def _migration_stem_key(stem: str) -> str:
     text = unicodedata.normalize("NFKC", stem or "").strip().casefold()
     return "".join(ch for ch in text if not ch.isspace() and ch not in "，。？！、；：,.?!;:")
 
 
-MIGRATIONS = [_v1, _v2, _v3, _v4, _v5, _v6, _v7, _v8, _v9, _v10, _v11, _v12, _v13, _v14, _v15, _v16, _v17]
+MIGRATIONS = [_v1, _v2, _v3, _v4, _v5, _v6, _v7, _v8, _v9, _v10, _v11, _v12, _v13, _v14, _v15, _v16, _v17, _v18]
 
 
 def init_db() -> None:

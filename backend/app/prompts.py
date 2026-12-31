@@ -178,18 +178,49 @@ def figure_svg_user(description: str, stem: str = "") -> str:
 
 
 # ---------------------------------------------------------------------------
+# 图形填空（可交互 SVG + 空位坐标）
+# ---------------------------------------------------------------------------
+
+DIAGRAM_FILL_SYSTEM = """你是一名小学数学题目配图绘制助手。请根据图形描述、题目文字和给定的空格列表，绘制一个带空位的 SVG，并给出每个空位在画布中的位置。
+只输出合法 JSON：{"svg":"<svg ...>...</svg>","blanks":[{"id":"b1","label":"①","x":120,"y":80,"width":64,"height":42,"answer":"3"}]}
+要求：
+- svg 必须是单个自包含 SVG，包含 xmlns="http://www.w3.org/2000/svg" 和 viewBox="0 0 480 320"（固定画布 480×320，白色背景）。
+- 只使用基础图形（rect/circle/ellipse/line/polyline/path/polygon/text）和柔和颜色；禁止 script、foreignObject、image、iframe、事件属性、外链字体或样式。
+- 严格按照「空格列表」的数量、顺序和标签创建空位，answer 必须与空格列表完全一致，不能多空、少空或改答案。
+- 不要在图里画出答案、算式或解题过程。在 blanks 坐标处留出白色空位（可画浅色虚线框或留白），并在空位旁边写标签（如 ①）。前端会在对应位置叠加输入框。
+- x、y 是空位左上角坐标（按 SVG viewBox 坐标 0～480、0～320 计）；width 建议 56～76，height 建议 36～48；所有空位必须在画布内且互不重叠。
+- 图形元素、数量、位置关系必须与图形描述一致，清晰易懂，适合小学生。总长度不超过 4500 字符，图形元素不超过 30 个。"""
+
+
+def diagram_fill_user(description: str, stem: str, blanks: list[dict]) -> str:
+    payload = {
+        "图形描述": str(description or "")[:1500],
+        "题目文字": str(stem or "")[:1000],
+        "空格列表": [
+            {"label": str(item.get("label") or ""), "answer": str(item.get("answer") or "")[:60]}
+            for item in blanks[:8]
+        ],
+    }
+    return "请绘制可交互图形填空题的 SVG 和空位坐标：\n" + json.dumps(payload, ensure_ascii=False) + "\n只输出含 svg 和 blanks 字段的 JSON。"
+
+
+# ---------------------------------------------------------------------------
 # 训练题（选择题）生成
 # ---------------------------------------------------------------------------
 
-TRAINING_QUESTION_SYSTEM = """你是一名小学数学出题老师。请围绕指定知识点只生成 1 道单项选择题，用来针对训练。
-只输出合法 JSON：
-{"stem":"题干","options":{"A":"选项内容","B":"选项内容","C":"选项内容","D":"选项内容"},"correct_option":"A","analysis":"简要解析，说明为什么正确、其他选项为什么错","needs_figure":false,"figure_description":"若需要配图，详细描述图中人物/物品/图形、数量、位置、动作；否则空字符串","material_used":false}
+TRAINING_QUESTION_SYSTEM = """你是一名小学数学出题老师。请围绕指定知识点只生成 1 道训练题：优先使用单项选择题；如果该知识点适合“在图形中填数/填空”，则生成图形填空题。
+只输出合法 JSON。
+一、单项选择题：
+{"question_type":"single_choice","stem":"题干","options":{"A":"选项内容","B":"选项内容","C":"选项内容","D":"选项内容"},"correct_option":"A","analysis":"简要解析，说明为什么正确、其他选项为什么错","needs_figure":false,"figure_description":"若需要配图，详细描述图中人物/物品/图形、数量、位置、动作；否则空字符串","material_used":false}
+二、图形填空题：
+{"question_type":"diagram_fill","stem":"题干（说明在图中空格处填数或填空）","diagram_description":"详细描述图形结构、已知数、空位位置和关系，供绘图使用","blanks":[{"label":"①","answer":"3"},{"label":"②","answer":"5"}],"analysis":"简要解析，说明每个空为什么填这个答案","material_used":false}
 要求：
-- 必须正好 4 个选项 A、B、C、D，只有一个正确答案，correct_option 必须是 A/B/C/D 之一。
+- 必须是上面两种题型之一，不能混合。选择题必须正好 4 个选项 A、B、C、D，只有一个正确答案；图形填空题的 blanks 为 1～8 个空，每个空有唯一正确答案（可为数字或简单式子），标签用 ①②③ 等。
+- 若该知识点与图形、数阵、方格、图形填数、看图列式、位置/数量关系图等天然相关，优先选择 diagram_fill，让题目可以直接在图形中交互填写；纯文字应用题、计算题等保持 single_choice。不要为了使用图形填空而强行扭曲知识点。
 - 题目必须紧扣给定知识点的数学思想/模型，不能偏离到其他知识点，不能直接照抄参考错题题干。
 - 若提供了「背景素材」，且本题不是纯算术题或纯图形题，应使用素材中的人物、地点、活动/道具把题目包装成生活应用题，并把 material_used 设为 true；若本题是纯算术题、纯图形题，或没有背景素材、背景不适合，则写素题面并把 material_used 设为 false。
-- 题干不得包含答案或解析；选项要有合理干扰项，但错误选项不能存在另一个也正确的可能。
-- 只有题目确实需要图（如几何图形、看图列式、位置/数量图示）时把 needs_figure 设为 true，并在 figure_description 中写清图中元素与数量，不能在配图描述里写答案；否则 needs_figure 为 false、figure_description 为空字符串。
+- 题干不得包含答案或解析；选择题的干扰项不能存在另一个也正确的可能；图形填空题的图形描述中不能写答案。
+- 只有选择题确实需要图（如几何图形、看图列式、位置/数量图示）时把 needs_figure 设为 true，并在 figure_description 中写清图中元素与数量，不能在配图描述里写答案；否则 needs_figure 为 false、figure_description 为空字符串。图形填空题不需要 needs_figure 字段。
 - 用中文，适合小学生阅读，难度适中。"""
 
 
@@ -215,7 +246,7 @@ def training_question_user(
             }
             for item in sample_mistakes[:2]
         ]
-    return "请生成 1 道针对该知识点的单项选择题：\n" + json.dumps(payload, ensure_ascii=False) + "\n只输出合法 JSON。"
+    return "请生成 1 道针对该知识点的训练题（单选题或图形填空题）：\n" + json.dumps(payload, ensure_ascii=False) + "\n只输出合法 JSON。"
 
 
 # ---------------------------------------------------------------------------

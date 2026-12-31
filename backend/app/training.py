@@ -6,7 +6,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import figures, llm, llm_schemas, prompts, store
+from . import diagrams, figures, llm, llm_schemas, prompts, store
 from .db import transaction
 from .store import knowledge as knowledge_store
 from .store import mistakes as mistakes_store
@@ -28,6 +28,10 @@ class TrainingError(RuntimeError):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+
+
+def _is_diagram_question(question: dict) -> bool:
+    return question.get("question_type") == "diagram_fill" or bool(question.get("diagram"))
 
 
 def _resolve_student_id(user: dict) -> int | None:
@@ -136,6 +140,28 @@ def _generate_one(index: int, kp: dict, material: dict | None, samples: list[dic
                 max_tokens=3000,
             )
             data = llm_schemas.validate_training_question(res)
+            if data["question_type"] == "diagram_fill":
+                diagram = data.get("diagram")
+                if not diagram:
+                    diagram = diagrams.generate_diagram_fill(
+                        data["diagram_description"], data["stem"], data["blanks"],
+                    )
+                return {
+                    "id": f"q{index + 1}",
+                    "index": index,
+                    "knowledge_point_id": int(kp["knowledge_point_id"]),
+                    "knowledge_point": kp["knowledge_point"],
+                    "question_type": "diagram_fill",
+                    "stem": data["stem"],
+                    "options": {},
+                    "correct_option": "",
+                    "analysis": data["analysis"],
+                    "needs_figure": True,
+                    "figure_description": data["diagram_description"],
+                    "figure_svg": diagram["svg"],
+                    "diagram": diagram,
+                    "material_used": data["material_used"],
+                }
             figure_svg = ""
             if data["needs_figure"] and data["figure_description"]:
                 try:
@@ -149,6 +175,7 @@ def _generate_one(index: int, kp: dict, material: dict | None, samples: list[dic
                 "index": index,
                 "knowledge_point_id": int(kp["knowledge_point_id"]),
                 "knowledge_point": kp["knowledge_point"],
+                "question_type": "single_choice",
                 "stem": data["stem"],
                 "options": data["options"],
                 "correct_option": data["correct_option"],
@@ -156,6 +183,7 @@ def _generate_one(index: int, kp: dict, material: dict | None, samples: list[dic
                 "needs_figure": data["needs_figure"],
                 "figure_description": data["figure_description"],
                 "figure_svg": figure_svg,
+                "diagram": None,
                 "material_used": data["material_used"],
             }
         except Exception as exc:  # noqa: BLE001
@@ -209,19 +237,42 @@ def _run_generation(session_id: str) -> None:
         training_store.mark_failed(session_id, str(exc) or "训练题生成失败")
 
 
-def _normalize_answers(questions: list[dict], answers: dict[str, str] | None) -> dict[str, str]:
+def _normalize_answers(questions: list[dict], answers: dict | None) -> dict:
     if not isinstance(answers, dict):
         raise TrainingError("答案格式不正确", 422)
-    valid_ids = {str(q["id"]) for q in questions}
-    clean: dict[str, str] = {}
-    for qid, option in answers.items():
+    by_id = {str(q["id"]): q for q in questions}
+    clean: dict = {}
+    for qid, raw in answers.items():
         key = str(qid)
-        if key not in valid_ids:
+        question = by_id.get(key)
+        if question is None:
             continue
-        value = str(option or "").strip().upper()
-        if value not in ("A", "B", "C", "D"):
-            raise TrainingError("选项不合法", 422)
-        clean[key] = value
+        if _is_diagram_question(question):
+            if raw is None or raw == "":
+                continue
+            if not isinstance(raw, dict):
+                raise TrainingError("图形填空答案格式不正确", 422)
+            diagram = question.get("diagram") or {}
+            valid_ids = {str(b.get("id")) for b in diagram.get("blanks") or []}
+            values: dict[str, str] = {}
+            for blank_id, text in raw.items():
+                bid = str(blank_id)
+                if bid not in valid_ids:
+                    continue
+                if isinstance(text, (dict, list, bool)):
+                    raise TrainingError("单个空的答案格式不正确", 422)
+                value = str(text or "").strip()
+                if len(value) > 60:
+                    raise TrainingError("单个空答案不能超过 60 字", 422)
+                if value:
+                    values[bid] = value
+            if values:
+                clean[key] = values
+        else:
+            value = str(raw or "").strip().upper()
+            if value not in ("A", "B", "C", "D"):
+                raise TrainingError("选项不合法", 422)
+            clean[key] = value
     return clean
 
 
@@ -248,10 +299,20 @@ def _public_questions_and_result(session: dict) -> tuple[list[dict], dict | None
     out = []
     for q in questions:
         item = dict(q)
-        item["selected_option"] = answers.get(str(q["id"]))
+        qid = str(q["id"])
+        diagram_question = _is_diagram_question(q)
+        item["question_type"] = "diagram_fill" if diagram_question else "single_choice"
+        if diagram_question:
+            item["diagram"] = diagrams.strip_diagram_answers(q.get("diagram") or {})
+            selected_answers = answers.get(qid)
+            item["selected_answers"] = selected_answers if isinstance(selected_answers, dict) else {}
+        else:
+            item["selected_option"] = answers.get(qid)
         if submitted:
-            detail = per_question.get(str(q["id"]), {})
+            detail = per_question.get(qid, {})
             item["is_correct"] = bool(detail.get("is_correct"))
+            if diagram_question and detail.get("blank_results"):
+                item["blank_results"] = detail["blank_results"]
             if detail.get("archived_mistake_id"):
                 item["archived_mistake_id"] = detail["archived_mistake_id"]
             if detail.get("merged"):
@@ -300,12 +361,32 @@ def submit_session(session_id: str, answers: dict[str, str], user: dict) -> dict
         correct_count = 0
         for q in questions:
             qid = str(q["id"])
+            if _is_diagram_question(q):
+                selected = clean.get(qid)
+                if not isinstance(selected, dict):
+                    raise TrainingError("请填写所有空格后再提交", 422)
+                missing_labels = diagrams.missing_blank_labels(q.get("diagram") or {}, selected)
+                if missing_labels:
+                    raise TrainingError(f"请填写所有空格后再提交（还缺：{'、'.join(missing_labels)}）", 422)
+                graded = diagrams.grade_diagram(q.get("diagram") or {}, selected)
+                is_correct = bool(graded["is_correct"])
+                if is_correct:
+                    correct_count += 1
+                per_question.append({
+                    "id": qid,
+                    "question_type": "diagram_fill",
+                    "selected_answers": graded["selected_answers"],
+                    "blank_results": graded["blank_results"],
+                    "is_correct": is_correct,
+                })
+                continue
             selected = clean[qid]
             is_correct = selected == q["correct_option"]
             if is_correct:
                 correct_count += 1
             per_question.append({
                 "id": qid,
+                "question_type": "single_choice",
                 "selected_option": selected,
                 "correct_option": q["correct_option"],
                 "is_correct": is_correct,
@@ -336,19 +417,39 @@ def submit_session(session_id: str, answers: dict[str, str], user: dict) -> dict
                                 if item["is_correct"]:
                                     continue
                                 q = item["_question"]
-                                mistake_id, merged = mistakes_store.add_or_merge_training_mistake(
-                                    knowledge_point_id=kp_id,
-                                    knowledge_point=q["knowledge_point"],
-                                    student_id=student_id,
-                                    stem=q["stem"],
-                                    options=q["options"],
-                                    correct_option=q["correct_option"],
-                                    selected_option=item["selected_option"],
-                                    analysis=q.get("analysis") or "",
-                                    figure_description=q.get("figure_description") or "",
-                                    figure_svg=q.get("figure_svg") or "",
-                                    now=now,
-                                )
+                                if _is_diagram_question(q):
+                                    selected_answers = item.get("selected_answers") or {}
+                                    mistake_id, merged = mistakes_store.add_or_merge_training_mistake(
+                                        knowledge_point_id=kp_id,
+                                        knowledge_point=q["knowledge_point"],
+                                        student_id=student_id,
+                                        stem=q["stem"],
+                                        diagram=q.get("diagram") or {},
+                                        student_answer_text=diagrams.format_diagram_answers(
+                                            q.get("diagram") or {}, selected_answers,
+                                        ),
+                                        correct_answer_text=diagrams.format_correct_answers(
+                                            q.get("diagram") or {},
+                                        ),
+                                        analysis=q.get("analysis") or "",
+                                        figure_description=q.get("figure_description") or "",
+                                        figure_svg=q.get("figure_svg") or "",
+                                        now=now,
+                                    )
+                                else:
+                                    mistake_id, merged = mistakes_store.add_or_merge_training_mistake(
+                                        knowledge_point_id=kp_id,
+                                        knowledge_point=q["knowledge_point"],
+                                        student_id=student_id,
+                                        stem=q["stem"],
+                                        options=q["options"],
+                                        correct_option=q["correct_option"],
+                                        selected_option=item["selected_option"],
+                                        analysis=q.get("analysis") or "",
+                                        figure_description=q.get("figure_description") or "",
+                                        figure_svg=q.get("figure_svg") or "",
+                                        now=now,
+                                    )
                                 item["archived_mistake_id"] = mistake_id
                                 item["merged"] = merged
                     for item in per_question:

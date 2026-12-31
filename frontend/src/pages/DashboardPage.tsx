@@ -7,6 +7,7 @@ import { PageHeader } from '../components/PageHeader'
 import { SingleMistakeDialog } from '../components/SingleMistakeDialog'
 import { Spinner } from '../components/Spinner'
 import type { User } from '../types'
+import { diagramAnswersComplete } from '../utils/diagram'
 
 export function DashboardPage() {
   const user = useOutletContext<User>()
@@ -28,7 +29,13 @@ export function DashboardPage() {
   const child = students.data?.students[0]
 
   const session = daily.data?.session
-  const answered = session ? session.questions.filter((q) => session.answers?.[q.id]).length : 0
+  const answered = session ? session.questions.filter((q) => {
+    const value = session.answers?.[q.id]
+    if (q.question_type === 'diagram_fill' || q.diagram) {
+      return !!q.diagram && !!value && typeof value === 'object' && diagramAnswersComplete(q.diagram, value)
+    }
+    return typeof value === 'string' && value.length > 0
+  }).length : 0
   const dailyStatus = !session
     ? daily.data?.can_start
       ? '今日 10 道题等你开始'
@@ -59,7 +66,7 @@ export function DashboardPage() {
               <Icon name="sparkles" size={24} />
               <h2 className="font-serif text-2xl font-bold">今日强化</h2>
             </div>
-            <p className="mt-2 text-sm leading-6 text-ink2">按知识点到期和错题数量自动生成 10 道选择题，提交后判卷，错题自动入库。</p>
+            <p className="mt-2 text-sm leading-6 text-ink2">按知识点到期和错题数量自动生成 10 道题（选择题或图形填空），提交后判卷，错题自动入库。</p>
           </div>
           <div className="mt-4 flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-primary-800 dark:text-primary-200">{dailyStatus}</span>

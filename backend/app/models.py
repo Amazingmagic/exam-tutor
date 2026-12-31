@@ -88,6 +88,12 @@ class FigurePreviewRequest(BaseModel):
     stem: str | None = Field(default=None, max_length=10000)
 
 
+class DiagramPreviewRequest(BaseModel):
+    description: str = Field(min_length=1, max_length=2000)
+    stem: str | None = Field(default=None, max_length=10000)
+    answers: list[str] = Field(min_length=1, max_length=8)
+
+
 class MistakeUpdateRequest(BaseModel):
     stem: str | None = Field(default=None, max_length=10000)
     type: str | None = Field(default=None, max_length=30)
@@ -96,6 +102,7 @@ class MistakeUpdateRequest(BaseModel):
     correct_answer: str | None = Field(default=None, max_length=500)
     knowledge_point_id: int | None = None
     figure_description: str | None = Field(default=None, max_length=2000)
+    diagram: dict | None = None
 
 
 class KnowledgePointCreateRequest(BaseModel):
@@ -116,4 +123,4 @@ class KnowledgePointMergeRequest(BaseModel):
 
 
 class TrainingAnswersRequest(BaseModel):
-    answers: dict[str, str] = Field(default_factory=dict)
+    answers: dict[str, str | dict[str, str]] = Field(default_factory=dict)

@@ -40,10 +40,18 @@ def _row_to_dict(row) -> dict:
             explanation = json.loads(data["explanation_json"])
         except ValueError:
             explanation = None
+    diagram = None
+    if data.get("diagram_json"):
+        try:
+            diagram = json.loads(data["diagram_json"])
+        except ValueError:
+            diagram = None
     data.pop("options_json", None)
     data.pop("explanation_json", None)
+    data.pop("diagram_json", None)
     data["options"] = options
     data["explanation"] = explanation
+    data["diagram"] = diagram
     data["knowledge_point_id"] = data.get("knowledge_point_id")
     data["knowledge_point"] = data.pop("knowledge_point_name", None)
     data["review"] = {
@@ -169,27 +177,31 @@ def create_mistake(
     type: str | None = None, options: dict[str, str] | None = None,
     student_answer: str | None = None, correct_answer: str | None = None,
     figure_description: str | None = None, figure_svg: str | None = None,
+    diagram: dict | None = None,
     source: str = "manual", explanation: dict | None = None,
     explain_state: str = "none", created_at: float | None = None,
     now: float | None = None,
 ) -> dict:
     now = time.time() if now is None else now
     created_at = created_at if created_at is not None else now
+    if diagram and not figure_svg:
+        figure_svg = str(diagram.get("svg") or "") or None
     conn = get_conn()
     with transaction():
         cur = conn.execute(
             """INSERT INTO mistakes
                (student_id, knowledge_point_id, source, stem, stem_key, type, options_json,
-                student_answer, correct_answer, figure_description, figure_svg,
+                student_answer, correct_answer, figure_description, figure_svg, diagram_json,
                 explanation_json, explain_state, review_status, review_count,
                 review_streak, last_reviewed_at, mastered_at, wrong_count, kp_pending,
                 revision, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, 0, NULL, NULL,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, 0, NULL, NULL,
                        1, 0, 1, ?, ?)""",
             (
                 student_id, knowledge_point_id, source, stem.strip(), normalize_stem_key(stem),
                 type, json.dumps(options, ensure_ascii=False) if options else None,
                 student_answer, correct_answer, figure_description, figure_svg,
+                json.dumps(diagram, ensure_ascii=False) if diagram else None,
                 json.dumps(explanation, ensure_ascii=False) if explanation else None,
                 explain_state, created_at, now,
             ),
@@ -208,6 +220,12 @@ def update_mistake(
     for key, value in fields.items():
         if key == "options":
             updates["options_json"] = json.dumps(value, ensure_ascii=False) if value else None
+        elif key == "diagram":
+            if value:
+                updates["diagram_json"] = json.dumps(value, ensure_ascii=False)
+                updates["figure_svg"] = str(value.get("svg") or "") or None
+            else:
+                updates["diagram_json"] = None
         elif key in {
             "stem", "type", "student_answer", "correct_answer",
             "figure_description", "knowledge_point_id",
@@ -436,17 +454,24 @@ def add_or_merge_training_mistake(
     knowledge_point: str,
     student_id: int | None,
     stem: str,
-    options: dict[str, str],
-    correct_option: str,
-    selected_option: str,
+    options: dict[str, str] | None = None,
+    correct_option: str | None = None,
+    selected_option: str | None = None,
     analysis: str,
     figure_description: str | None,
     figure_svg: str | None,
+    diagram: dict | None = None,
+    student_answer_text: str | None = None,
+    correct_answer_text: str | None = None,
     now: float | None = None,
 ) -> tuple[int, bool]:
     """今日强化做错题入库：标准化题干 + 知识点相同则合并待复习错题。"""
     now = time.time() if now is None else now
     stem_key = normalize_stem_key(stem)
+    stored_student_answer = student_answer_text or selected_option or ""
+    stored_correct_answer = correct_answer_text or correct_option or ""
+    question_type = "图形填空" if diagram else "选择题"
+    stored_figure_svg = (diagram or {}).get("svg") or figure_svg
     conn = get_conn()
     with transaction():
         existing = conn.execute(
@@ -459,12 +484,12 @@ def add_or_merge_training_mistake(
             conn.execute(
                 """UPDATE mistakes SET student_answer = ?, wrong_count = wrong_count + 1,
                    updated_at = ? WHERE id = ?""",
-                (selected_option, now, mistake_id),
+                (stored_student_answer, now, mistake_id),
             )
             conn.execute(
                 "INSERT INTO mistake_review_attempts (mistake_id, action, answer, result, created_at) "
                 "VALUES (?, 'training_wrong', ?, 'wrong', ?)",
-                (mistake_id, selected_option, now),
+                (mistake_id, stored_student_answer, now),
             )
             return mistake_id, True
         explanation = {
@@ -477,16 +502,18 @@ def add_or_merge_training_mistake(
         cur = conn.execute(
             """INSERT INTO mistakes
                (student_id, knowledge_point_id, source, stem, stem_key, type, options_json,
-                student_answer, correct_answer, figure_description, figure_svg,
+                student_answer, correct_answer, figure_description, figure_svg, diagram_json,
                 explanation_json, explain_state, review_status, review_count,
                 review_streak, last_reviewed_at, mastered_at, wrong_count, kp_pending,
                 revision, created_at, updated_at)
-               VALUES (?, ?, 'daily_training', ?, ?, '选择题', ?, ?, ?, ?, ?, ?, 'done',
+               VALUES (?, ?, 'daily_training', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'done',
                        'open', 0, 0, NULL, NULL, 1, 0, 1, ?, ?)""",
             (
-                student_id, knowledge_point_id, stem.strip(), stem_key,
-                json.dumps(options, ensure_ascii=False), selected_option, correct_option,
-                figure_description, figure_svg,
+                student_id, knowledge_point_id, stem.strip(), stem_key, question_type,
+                json.dumps(options, ensure_ascii=False) if options else None,
+                stored_student_answer, stored_correct_answer,
+                figure_description, stored_figure_svg,
+                json.dumps(diagram, ensure_ascii=False) if diagram else None,
                 json.dumps(explanation, ensure_ascii=False), now, now,
             ),
         )
@@ -494,7 +521,7 @@ def add_or_merge_training_mistake(
         conn.execute(
             "INSERT INTO mistake_review_attempts (mistake_id, action, answer, result, created_at) "
             "VALUES (?, 'training_wrong', ?, 'wrong', ?)",
-            (mistake_id, selected_option, now),
+            (mistake_id, stored_student_answer, now),
         )
     return mistake_id, False
 

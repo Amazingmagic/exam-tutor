@@ -8,9 +8,9 @@ import shutil
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from .. import auth, figures, knowledge, llm, llm_schemas, pdf_utils, prompts, security, store, workers
+from .. import auth, diagrams, figures, knowledge, llm, llm_schemas, pdf_utils, prompts, security, store, workers
 from ..config import DATA_DIR
-from ..models import FigurePreviewRequest, MistakeUpdateRequest, ReviewRequest
+from ..models import DiagramPreviewRequest, FigurePreviewRequest, MistakeUpdateRequest, ReviewRequest
 from ..store import knowledge as knowledge_store
 from ..store import mistakes as mistakes_store
 
@@ -51,6 +51,20 @@ def _clean_options(raw: str | dict | None) -> dict[str, str] | None:
         if len(normalized) > 40:
             raise HTTPException(422, "选项数量过多")
     return normalized or None
+
+
+def _clean_diagram(raw: str | dict | None) -> dict | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise HTTPException(422, "图形填空数据格式不正确") from None
+    try:
+        return llm_schemas.validate_diagram(raw)
+    except llm_schemas.LLMSchemaError as exc:
+        raise HTTPException(422, f"图形填空数据不合法：{exc}") from exc
 
 
 def _resolve_student_id(user: dict) -> int | None:
@@ -147,6 +161,33 @@ def preview_figure(
     return {"svg": svg}
 
 
+@router.post("/diagram-preview")
+def preview_diagram(
+    req: DiagramPreviewRequest, user: dict = Depends(auth.get_current_user),
+):
+    security.hit(f"diagram-preview:{user['id']}", 20, 3600, "生成图形过于频繁，请稍后再试")
+    description = req.description.strip()
+    answers = [str(item).strip() for item in req.answers if str(item).strip()]
+    if not description:
+        raise HTTPException(422, "请先填写图形描述")
+    if not answers:
+        raise HTTPException(422, "请至少填写 1 个空的答案")
+    if len(answers) > 8:
+        raise HTTPException(422, "图形填空最多支持 8 个空")
+    specs = [
+        {"label": diagrams.BLANK_LABELS[index % len(diagrams.BLANK_LABELS)], "answer": answer}
+        for index, answer in enumerate(answers)
+    ]
+    try:
+        diagram = diagrams.generate_diagram_fill(
+            description, (req.stem or "").strip(), specs,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("图形填空预览生成失败")
+        raise HTTPException(502, "图形生成失败，请稍后重试或调整描述和答案") from exc
+    return {"diagram": diagram}
+
+
 @router.get("")
 def list_mistakes(
     review: str = "all",
@@ -185,6 +226,7 @@ def create_mistake(
     correct_answer: str | None = Form(default=None),
     knowledge_point: str | None = Form(default=None),
     figure_description: str | None = Form(default=None),
+    diagram: str | None = Form(default=None),
     user: dict = Depends(auth.get_current_user),
 ):
     security.hit(f"mistake-create:{user['id']}", 30, 3600, "录入过于频繁，请稍后再试")
@@ -199,6 +241,12 @@ def create_mistake(
     clean_hint = _clean_optional(knowledge_point, 200, "知识点")
     clean_figure = _clean_optional(figure_description, 2000, "配图描述")
     clean_options = _clean_options(options)
+    clean_diagram = _clean_diagram(diagram)
+    if clean_diagram:
+        if not clean_type:
+            clean_type = "图形填空"
+        if not clean_correct:
+            clean_correct = diagrams.format_correct_answers(clean_diagram)
     student_id = _resolve_student_id(user)
 
     kp, ok = knowledge.normalize_knowledge_point(
@@ -208,7 +256,7 @@ def create_mistake(
         knowledge_point_id=int(kp["id"]), student_id=student_id, stem=stem,
         type=clean_type, options=clean_options, student_answer=clean_student,
         correct_answer=clean_correct, figure_description=clean_figure,
-        source="manual",
+        diagram=clean_diagram, source="manual",
     )
     if not ok:
         mistakes_store.mark_kp_pending(int(mistake["id"]))
@@ -247,6 +295,12 @@ def update_mistake(
             clean[key] = value
     if "options" in fields:
         clean["options"] = _clean_options(fields["options"]) if fields["options"] else None
+    if "diagram" in fields:
+        clean["diagram"] = _clean_diagram(fields["diagram"])
+        if clean["diagram"] and not (fields.get("correct_answer") or existing.get("correct_answer") or "").strip():
+            clean["correct_answer"] = diagrams.format_correct_answers(clean["diagram"])
+        if clean["diagram"] and not clean.get("type") and not (existing.get("type") or "").strip():
+            clean["type"] = "图形填空"
 
     explicit_kp_id: int | None = None
     if "knowledge_point_id" in fields and fields["knowledge_point_id"] is not None:
@@ -266,6 +320,8 @@ def update_mistake(
             semantic_changed = True
             break
     if "options" in clean and clean["options"] != existing.get("options"):
+        semantic_changed = True
+    if "diagram" in clean and clean["diagram"] != existing.get("diagram"):
         semantic_changed = True
 
     new_kp_id = int(existing["knowledge_point_id"])
@@ -291,7 +347,7 @@ def update_mistake(
     figure_changed = "figure_description" in clean and clean["figure_description"] != existing.get("figure_description")
     updated = mistakes_store.update_mistake(
         mistake_id, fields=clean, reset_explanation=reset_explanation,
-        clear_figure_svg=figure_changed,
+        clear_figure_svg=figure_changed and not clean.get("diagram"),
     )
     if updated is None:
         raise HTTPException(404, "错题不存在")

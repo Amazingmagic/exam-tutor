@@ -3,6 +3,7 @@ import type {
   ChatMessage,
   ComprehensiveState,
   DailyTrainingState,
+  DiagramData,
   Feedback,
   Invite,
   KnowledgePoint,
@@ -16,6 +17,7 @@ import type {
   SingleMistakeDraft,
   SingleMistakeInput,
   Student,
+  TrainingAnswerValue,
   TrainingSession,
   User,
 } from './types'
@@ -232,6 +234,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ description, stem: stem?.trim() || null }),
     }),
+  previewDiagram: (description: string, stem: string | undefined, answers: string[]) =>
+    request<{ diagram: DiagramData }>('/api/mistakes/diagram-preview', {
+      method: 'POST',
+      body: JSON.stringify({ description, stem: stem?.trim() || null, answers }),
+    }),
   createMistake: (input: SingleMistakeInput) => {
     const fd = new FormData()
     fd.append('stem', input.stem)
@@ -241,6 +248,7 @@ export const api = {
     if (input.correct_answer?.trim()) fd.append('correct_answer', input.correct_answer.trim())
     if (input.knowledge_point?.trim()) fd.append('knowledge_point', input.knowledge_point.trim())
     if (input.figure_description?.trim()) fd.append('figure_description', input.figure_description.trim())
+    if (input.diagram) fd.append('diagram', JSON.stringify(input.diagram))
     return upload<{ mistake: Mistake }>('/api/mistakes', fd)
   },
   updateMistake: (id: number, input: Partial<SingleMistakeInput>) =>
@@ -309,12 +317,12 @@ export const api = {
     request<DailyTrainingState>('/api/training/daily', { signal: options?.signal }),
   startDailyTraining: () =>
     request<{ session: TrainingSession }>('/api/training/daily/start', { method: 'POST', body: '{}' }),
-  saveDailyAnswers: (answers: Record<string, string>) =>
+  saveDailyAnswers: (answers: Record<string, TrainingAnswerValue>) =>
     request<{ session: TrainingSession }>('/api/training/daily/answers', {
       method: 'PUT',
       body: JSON.stringify({ answers }),
     }),
-  submitDailyTraining: (answers: Record<string, string>) =>
+  submitDailyTraining: (answers: Record<string, TrainingAnswerValue>) =>
     request<{ session: TrainingSession }>('/api/training/daily/submit', {
       method: 'POST',
       body: JSON.stringify({ answers }),
@@ -325,12 +333,12 @@ export const api = {
     request<ComprehensiveState>('/api/training/comprehensive', { signal: options?.signal }),
   startComprehensiveTraining: () =>
     request<{ session: TrainingSession }>('/api/training/comprehensive/start', { method: 'POST', body: '{}' }),
-  saveComprehensiveAnswers: (answers: Record<string, string>) =>
+  saveComprehensiveAnswers: (answers: Record<string, TrainingAnswerValue>) =>
     request<{ session: TrainingSession }>('/api/training/comprehensive/answers', {
       method: 'PUT',
       body: JSON.stringify({ answers }),
     }),
-  submitComprehensiveTraining: (answers: Record<string, string>) =>
+  submitComprehensiveTraining: (answers: Record<string, TrainingAnswerValue>) =>
     request<{ session: TrainingSession }>('/api/training/comprehensive/submit', {
       method: 'POST',
       body: JSON.stringify({ answers }),

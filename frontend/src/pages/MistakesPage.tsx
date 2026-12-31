@@ -9,12 +9,14 @@ import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { ExplanationCard } from '../components/ExplanationCard'
 import { Icon } from '../components/Icon'
+import { InteractiveDiagram } from '../components/InteractiveDiagram'
 import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
 import { SingleMistakeDialog } from '../components/SingleMistakeDialog'
 import { useToast } from '../components/Toast'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import type { Mistake, User } from '../types'
+import { answerMatches, diagramAnswersComplete, formatCorrectAnswers, formatDiagramAnswers } from '../utils/diagram'
 import { emptyPageTarget } from '../utils/pagination'
 import { invalidateLearningData, invalidateReviewData } from '../utils/query'
 
@@ -57,6 +59,8 @@ function MistakeCard({
   const [chatOpen, setChatOpen] = useState(false)
   const [figureSvg, setFigureSvg] = useState(question.figure_svg ?? '')
   const [generatingFigure, setGeneratingFigure] = useState(false)
+  const [diagramValues, setDiagramValues] = useState<Record<string, string>>({})
+  const [diagramResults, setDiagramResults] = useState<Record<string, boolean> | null>(null)
   const [explanation, setExplanation] = useState(question.explanation)
   const [explainState, setExplainState] = useState(question.explain_state)
   const [regeneratingExamples, setRegeneratingExamples] = useState(false)
@@ -82,6 +86,14 @@ function MistakeCard({
   useEffect(() => {
     if (question.figure_svg) setFigureSvg(question.figure_svg)
   }, [question.figure_svg])
+
+  const diagramKey = question.diagram
+    ? question.diagram.blanks.map((blank) => `${blank.id}:${blank.answer ?? ''}:${blank.x}:${blank.y}`).join('|')
+    : ''
+  useEffect(() => {
+    setDiagramValues({})
+    setDiagramResults(null)
+  }, [diagramKey])
 
   useEffect(() => {
     setExplanation(question.explanation)
@@ -146,6 +158,43 @@ function MistakeCard({
     mutation.mutate({ action: 'attempt', answer: answer.trim(), result })
   }
 
+  const diagramWrongCount = diagramResults && question.diagram
+    ? question.diagram.blanks.filter((blank) => !diagramResults[blank.id]).length
+    : 0
+  const diagramAllCorrect = !!diagramResults && !!question.diagram
+    && question.diagram.blanks.length > 0 && diagramWrongCount === 0
+  const diagramLocked = mastered && user.role !== 'admin'
+  const correctAnswerText = question.correct_answer?.trim()
+    || (question.diagram ? formatCorrectAnswers(question.diagram) : '')
+
+  function updateDiagramValue(blankId: string, value: string) {
+    setDiagramValues((current) => ({ ...current, [blankId]: value }))
+    setDiagramResults(null)
+  }
+
+  function checkDiagram() {
+    if (!question.diagram) return
+    if (diagramLocked) {
+      toast('已掌握错题仅管理员可重新作答', 'error')
+      return
+    }
+    if (!diagramAnswersComplete(question.diagram, diagramValues)) {
+      toast('请先填写图中的所有空格', 'error')
+      return
+    }
+    const results: Record<string, boolean> = {}
+    for (const blank of question.diagram.blanks) {
+      results[blank.id] = answerMatches(diagramValues[blank.id], blank.answer)
+    }
+    setDiagramResults(results)
+    const allCorrect = question.diagram.blanks.every((blank) => results[blank.id])
+    mutation.mutate({
+      action: 'attempt',
+      answer: formatDiagramAnswers(question.diagram, diagramValues),
+      result: allCorrect ? 'correct' : 'wrong',
+    })
+  }
+
   return (
     <article id={`mistake-${question.id}`} className="mistake-card card p-4 break-inside-avoid sm:p-5">
       <div className="flex items-start justify-between gap-2">
@@ -165,7 +214,51 @@ function MistakeCard({
 
       <div className="mt-3 space-y-3 text-sm">
         <p className="text-[15px] leading-7 whitespace-pre-wrap">{question.stem}</p>
-        {figureSvg ? (
+        {question.diagram ? (
+          <div className="space-y-2">
+            <InteractiveDiagram
+              diagram={question.diagram}
+              values={diagramValues}
+              onChange={updateDiagramValue}
+              results={diagramResults}
+              readOnly={diagramLocked}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={mutation.isPending || diagramLocked}
+                onClick={checkDiagram}
+                className="btn-primary px-3.5 py-1.5 text-xs"
+              >
+                {mutation.isPending ? '正在检查…' : '检查答案'}
+              </button>
+              <button
+                type="button"
+                disabled={mutation.isPending || diagramLocked}
+                onClick={() => { setDiagramValues({}); setDiagramResults(null) }}
+                className="btn-outline px-3 py-1.5 text-xs"
+              >
+                清空重填
+              </button>
+              <span className="text-xs text-dim">在图中的空格里直接填写，再点「检查答案」自动判分</span>
+            </div>
+            {diagramLocked && <p className="text-xs text-dim">已掌握错题仅管理员可重新作答。</p>}
+            {diagramResults && (
+              <p
+                role="status"
+                className={`rounded-lg px-2.5 py-2 text-xs font-medium ${
+                  diagramAllCorrect
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-200'
+                    : 'bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-200'
+                }`}
+              >
+                {diagramAllCorrect
+                  ? '全部正确！已记录本次复习结果。'
+                  : `还有 ${diagramWrongCount} 个空不正确，可以修改后再检查。`}
+              </p>
+            )}
+          </div>
+        ) : figureSvg ? (
           <div className="space-y-1">
             <div className="overflow-hidden rounded-xl border border-line/60 bg-white p-2">
               <img src={svgDataUrl(figureSvg)} alt="错题配图" className="mx-auto max-h-64 w-auto" />
@@ -184,7 +277,7 @@ function MistakeCard({
         ) : null}
         {question.options && <ul className="grid gap-1.5 sm:grid-cols-2">{Object.entries(question.options).map(([key, value]) => <li key={key} className="rounded-xl bg-surface-2/65 px-3 py-2 leading-6"><b className="mr-1">{key}.</b>{value}</li>)}</ul>}
         <div className="rounded-xl border border-rose-100 bg-rose-50/60 p-3 dark:border-rose-900/40 dark:bg-rose-950/20"><p className="text-xs text-dim">上次作答</p><p className="mt-1 whitespace-pre-wrap text-rose-900 dark:text-rose-100">{question.student_answer?.trim() || '未作答 / 未识别'}</p></div>
-        {showAnswer && <div className="fade-up rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/25 dark:text-emerald-100"><p className="text-xs font-medium">标准答案</p><p className="mt-1 whitespace-pre-wrap">{question.correct_answer?.trim() || '未提供'}</p></div>}
+        {showAnswer && <div className="fade-up rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/25 dark:text-emerald-100"><p className="text-xs font-medium">标准答案</p><p className="mt-1 whitespace-pre-wrap">{correctAnswerText || '未提供'}</p></div>}
       </div>
 
       <div className="mt-4 grid grid-cols-3 divide-x divide-line/60 rounded-xl bg-surface-2/55 py-2.5 text-center text-xs text-ink2">
@@ -192,12 +285,12 @@ function MistakeCard({
       </div>
 
       <div className="review-actions mt-4 flex flex-wrap gap-2">
-        <button onClick={() => setReviewing((value) => !value)} aria-expanded={reviewing} className="btn-primary px-3.5 text-sm"><Icon name="pen" size={14} />{reviewing ? '收起作答' : '重新作答'}</button>
+        {!question.diagram && <button onClick={() => setReviewing((value) => !value)} aria-expanded={reviewing} className="btn-primary px-3.5 text-sm"><Icon name="pen" size={14} />{reviewing ? '收起作答' : '重新作答'}</button>}
         <button onClick={() => setShowAnswer((value) => !value)} aria-expanded={showAnswer} className="btn-outline px-3.5 text-sm"><Icon name={showAnswer ? 'eye-off' : 'eye'} size={14} />{showAnswer ? '隐藏答案' : '显示答案'}</button>
         <button onClick={() => setChatOpen(true)} className="btn-outline px-3.5 text-sm"><Icon name="chat" size={14} />问这道题</button>
       </div>
 
-      {reviewing && <div className="review-actions fade-up mt-3 rounded-2xl border border-line/70 bg-surface-2/55 p-3.5">
+      {reviewing && !question.diagram && <div className="review-actions fade-up mt-3 rounded-2xl border border-line/70 bg-surface-2/55 p-3.5">
         <label htmlFor={`review-answer-${question.id}`} className="text-sm font-semibold text-ink">这次你的答案是什么？</label>
         <textarea id={`review-answer-${question.id}`} value={answer} onChange={(event) => setAnswer(event.target.value)} rows={3} className="input mt-2 bg-surface" placeholder="写下答案，再按实际情况记录结果" autoFocus />
         <div className="mt-3 flex gap-2"><button disabled={mutation.isPending || !answer.trim()} onClick={() => attempt('correct')} className="btn-primary flex-1 px-3 text-sm"><Icon name="check" size={15} />这次答对了</button><button disabled={mutation.isPending || !answer.trim()} onClick={() => attempt('wrong')} className="btn-outline flex-1 px-3 text-sm">这次仍答错</button></div>

@@ -25,9 +25,9 @@ it('compares numeric versions without lexical ordering mistakes', () => {
 })
 
 it('routes native APK downloads through the system browser', () => {
-  expect(updateDownloadHref('v1.2.0', true, 'https:', 'exam-tutor.top'))
-    .toBe('http://exam-tutor.top/api/releases/v1.2.0/apk')
-  expect(updateDownloadHref('v1.2.0', false, 'https:', 'exam-tutor.top'))
+  expect(updateDownloadHref('v1.2.0', true, 'https:', 'example.com'))
+    .toBe('http://example.com/api/releases/v1.2.0/apk')
+  expect(updateDownloadHref('v1.2.0', false, 'https:', 'example.com'))
     .toBe('/api/releases/v1.2.0/apk')
 })
 

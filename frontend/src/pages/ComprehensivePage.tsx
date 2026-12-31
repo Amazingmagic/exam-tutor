@@ -9,12 +9,12 @@ import { PageHeader } from '../components/PageHeader'
 import { Spinner } from '../components/Spinner'
 import { useToast } from '../components/Toast'
 import { TrainingQuiz } from '../components/TrainingQuiz'
-import type { ComprehensiveState, TrainingSession } from '../types'
+import type { ComprehensiveState, TrainingAnswerValue, TrainingSession } from '../types'
 
 export function ComprehensivePage() {
   const qc = useQueryClient()
   const toast = useToast()
-  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [answers, setAnswers] = useState<Record<string, TrainingAnswerValue>>({})
 
   const query = useQuery({
     queryKey: ['training', 'comprehensive'],
@@ -41,12 +41,12 @@ export function ComprehensivePage() {
   })
 
   const saveDraft = useMutation({
-    mutationFn: (next: Record<string, string>) => api.saveComprehensiveAnswers(next),
+    mutationFn: (next: Record<string, TrainingAnswerValue>) => api.saveComprehensiveAnswers(next),
     onError: (error) => toast(error instanceof ApiError ? error.message : '作答进度保存失败，请检查网络', 'error'),
   })
 
   const submit = useMutation({
-    mutationFn: (finalAnswers: Record<string, string>) => api.submitComprehensiveTraining(finalAnswers),
+    mutationFn: (finalAnswers: Record<string, TrainingAnswerValue>) => api.submitComprehensiveTraining(finalAnswers),
     onSuccess: ({ session: updated }) => {
       updateSession(updated)
       toast('综合突击已判卷')
@@ -54,9 +54,9 @@ export function ComprehensivePage() {
     onError: (error) => toast(error instanceof ApiError ? error.message : '提交失败，请重试', 'error'),
   })
 
-  function select(qid: string, option: string) {
+  function select(qid: string, value: TrainingAnswerValue) {
     if (!session || session.status !== 'ready') return
-    const next = { ...answers, [qid]: option }
+    const next = { ...answers, [qid]: value }
     setAnswers(next)
     saveDraft.mutate(next)
   }
@@ -65,7 +65,7 @@ export function ComprehensivePage() {
     <div className="space-y-5">
       <PageHeader
         title="综合突击"
-        description="考前模拟测试：覆盖所有有待复习错题的知识点，每个知识点 1 道选择题。只判卷，不写入错题库、不改变知识点到期，也不计入统计。"
+        description="考前模拟测试：覆盖所有有待复习错题的知识点，每个知识点 1 道题（选择题或图形填空）。只判卷，不写入错题库、不改变知识点到期，也不计入统计。"
         helpAnchor="comprehensive"
       />
 
@@ -81,7 +81,7 @@ export function ComprehensivePage() {
               <h2 className="font-serif text-xl font-bold text-ink">开始一套考前模拟</h2>
             </div>
             <p className="text-sm leading-6 text-ink2">
-              将覆盖当前 {query.data?.knowledge_point_count ?? 0} 个有待复习错题的知识点，每个知识点出 1 道选择题，共 {query.data?.knowledge_point_count ?? 0} 题。
+              将覆盖当前 {query.data?.knowledge_point_count ?? 0} 个有待复习错题的知识点，每个知识点出 1 道题（选择题或图形填空），共 {query.data?.knowledge_point_count ?? 0} 题。
               开始后需完成并提交，不能中途放弃或重开。
             </p>
             <button type="button" disabled={start.isPending} onClick={() => start.mutate()} className="btn-primary px-6">
@@ -101,7 +101,7 @@ export function ComprehensivePage() {
           <Spinner className="mt-1 h-5 w-5" />
           <div>
             <p className="text-sm font-semibold">AI 正在生成综合突击试卷…</p>
-            <p className="mt-1 text-xs leading-5 text-ink2">每个待复习知识点生成 1 道选择题并按需绘制配图，题目较多时需要稍等，本页会自动刷新。</p>
+            <p className="mt-1 text-xs leading-5 text-ink2">每个待复习知识点生成 1 道题并按需绘制配图，题目较多时需要稍等，本页会自动刷新。</p>
           </div>
         </section>
       ) : session.status === 'failed' ? (
