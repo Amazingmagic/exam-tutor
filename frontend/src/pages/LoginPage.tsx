@@ -39,6 +39,7 @@ export function LoginPage() {
     onSuccess: (user) => {
       qc.clear()
       qc.setQueryData(['me'], user)
+      window.dispatchEvent(new Event('exam-tutor:login'))
       const target = state?.from?.startsWith('/') && !state.from.startsWith('//') ? state.from : '/'
       navigate(target, { replace: true })
     },

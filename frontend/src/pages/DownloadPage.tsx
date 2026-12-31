@@ -45,9 +45,9 @@ function ReleaseCard({ release, latest }: { release: Release; latest: boolean })
           </div>
         )}
 
-        {release.apk_size != null && (
+        {release.apk_size != null && release.download_url && (
           <a
-            href={`/api/releases/${encodeURIComponent(release.tag)}/apk`}
+            href={release.download_url}
             className={`mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-all ${
               latest
                 ? 'btn-primary'
@@ -66,7 +66,7 @@ function ReleaseCard({ release, latest }: { release: Release; latest: boolean })
 export function DownloadPage() {
   const q = useQuery({ queryKey: ['releases'], queryFn: api.listReleases, staleTime: 300_000 })
   const releases = q.data?.releases ?? []
-  const latest = releases.find((r) => r.apk_size != null && !r.prerelease) ?? releases[0]
+  const latest = releases.find((r) => r.apk_size != null && r.download_url && !r.prerelease) ?? releases[0]
 
   return (
     <div className="min-h-screen">
@@ -78,10 +78,10 @@ export function DownloadPage() {
           <h1 className="mt-5 font-serif text-3xl font-bold tracking-wide">AI错题训练</h1>
           <p className="mt-2 text-ink2">错题有归纳，做题有方法</p>
 
-          {latest?.apk_size != null && (
+          {latest?.apk_size != null && latest.download_url && (
             <div className="mt-7">
               <a
-                href={`/api/releases/${encodeURIComponent(latest.tag)}/apk`}
+                href={latest.download_url}
                 className="btn-primary inline-flex items-center gap-2.5 rounded-2xl px-8 py-3.5 text-lg font-semibold shadow-lg"
               >
                 <Icon name="download" size={20} /> 下载安卓版

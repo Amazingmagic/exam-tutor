@@ -1,6 +1,7 @@
-# 自动构建安卓 APK（Capacitor 套壳，WebView 直连你的服务器）。
+# 自动构建并校验安卓 APK（Capacitor 套壳，WebView 直连你的服务器）。
 # 服务器地址不写进仓库：在 Settings -> Secrets and variables -> Actions -> Variables
-# 配置 APP_SERVER_URL（如 https://your.domain）。构建产物在 run 页面的 Artifacts 下载。
+# 配置 APP_SERVER_URL（如 https://your.domain）。
+# 公开仓库不再上传 Artifacts 或发布 GitHub Release；APK 由维护者私密上传到自己的服务器。
 name: Android APK
 
 on:
@@ -13,7 +14,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # 打 tag 时创建 Release 需要
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -130,31 +131,3 @@ jobs:
             echo "actual signer:   $ACTUAL"
             test "$EXPECTED" = "$ACTUAL"
           fi
-
-      # GitHub Release 资产不支持非 ASCII 文件名（会被改成 default.apk），
-      # 用 ASCII 名上传；服务器下载接口会以「AI错题训练-{版本}.apk」下发
-      - name: Rename artifact
-        run: cp frontend/android/app/build/outputs/apk/debug/app-debug.apk ExamTutor.apk
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: examtutor-apk
-          path: ExamTutor.apk
-          retention-days: 30
-
-      # 推送 v* 标签时自动发布 Release：版本说明取自标签注释
-      # （git tag -a v1.2.0 -m "说明…" && git push origin v1.2.0）
-      - name: Extract tag notes
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          git fetch --depth=1 origin "+${GITHUB_REF}:${GITHUB_REF}"
-          git tag -l --format='%(contents)' "${GITHUB_REF_NAME}" > release-notes.md
-          cat release-notes.md
-
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          name: AI错题训练 ${{ github.ref_name }}
-          body_path: release-notes.md
-          files: ExamTutor.apk

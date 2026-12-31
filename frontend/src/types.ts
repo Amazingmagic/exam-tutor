@@ -205,6 +205,7 @@ export interface Release {
   published_at: string | null
   prerelease: boolean
   apk_size: number | null
+  download_url?: string
 }
 
 export interface Feedback {

@@ -1,8 +1,8 @@
-"""App 安装包发布页接口：代理 GitHub Releases（无需登录）。
+"""App 安装包版本与私有下载接口。
 
-- 版本列表带 10 分钟内存缓存 + 磁盘兜底（GitHub 偶尔不可达时仍能展示）。
-- APK 首次下载时从 GitHub 拉取并缓存到 data/releases/，之后直接由本机
-  高速分发（国内访客直连 GitHub 慢）。
+- 版本清单来自服务器本地 data/releases/releases.json，不再从公开 GitHub Release 读取。
+- APK 文件存放在 data/releases/<tag>.apk。
+- 版本列表需要登录；下载需要登录态或带短时签名 token（供系统浏览器下载）。
 """
 from __future__ import annotations
 
@@ -13,24 +13,20 @@ import time
 import weakref
 from urllib.parse import quote
 
-import httpx
-from fastapi import APIRouter, HTTPException, Request
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
-from .. import security, store
-from ..config import DATA_DIR
+from .. import auth, security, store
+from ..config import DATA_DIR, settings
 
 router = APIRouter(prefix="/api/releases", tags=["releases"])
 
-REPO = "Amazingmagic/exam-tutor"
 RELEASES_DIR = DATA_DIR / "releases"
-CACHE_TTL = 600  # 版本列表缓存 10 分钟
-
-_cache: dict = {"at": 0.0, "data": None}
-_cache_lock = threading.Lock()
+APK_TOKEN_TTL = 6 * 3600  # 下载 token 有效期 6 小时
 _TAG_RE = re.compile(r"^[A-Za-z0-9._-]{1,50}$")
 
-# 按 tag 串行化 APK 首下：并发写同一 .part 会字节交错，rename 出损坏包被长期分发
+# 按 tag 串行化 APK 读取/分发，防止极端并发下同时写文件
 _apk_locks = weakref.WeakValueDictionary()
 _apk_locks_guard = threading.Lock()
 
@@ -40,72 +36,101 @@ def _apk_lock(tag: str) -> threading.Lock:
         return _apk_locks.setdefault(tag, threading.Lock())
 
 
-def _disk_cache_path():
-    RELEASES_DIR.mkdir(parents=True, exist_ok=True)
+def _manifest_path():
     return RELEASES_DIR / "releases.json"
 
 
-def _fetch_releases() -> list[dict]:
-    resp = httpx.get(
-        f"https://api.github.com/repos/{REPO}/releases",
-        headers={"Accept": "application/vnd.github+json"},
-        timeout=15,
-    )
-    resp.raise_for_status()
-    out = []
-    for r in resp.json():
-        if r.get("draft"):
+def get_releases() -> list[dict]:
+    """读取服务器本地发布清单；APK 文件不存在时不暴露下载入口。"""
+    path = _manifest_path()
+    if not path.exists():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return []
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict) or item.get("draft"):
             continue
-        apk = next((a for a in r.get("assets") or [] if a["name"].endswith(".apk")), None)
+        tag = str(item.get("tag") or "").strip()
+        if not tag or not _TAG_RE.match(tag):
+            continue
+        apk_path = RELEASES_DIR / f"{tag}.apk"
+        apk_exists = apk_path.is_file()
         out.append({
-            "tag": r["tag_name"],
-            "name": r.get("name") or r["tag_name"],
-            "body": r.get("body") or "",
-            "published_at": r.get("published_at"),
-            "prerelease": r.get("prerelease", False),
-            "apk_size": apk["size"] if apk else None,
-            "apk_url": apk["browser_download_url"] if apk else None,
+            "tag": tag,
+            "name": str(item.get("name") or tag),
+            "body": str(item.get("body") or ""),
+            "published_at": item.get("published_at"),
+            "prerelease": bool(item.get("prerelease", False)),
+            "apk_size": apk_path.stat().st_size if apk_exists else None,
+            "apk_file": apk_path.name if apk_exists else None,
         })
     return out
 
 
-def get_releases() -> list[dict]:
-    with _cache_lock:
-        if _cache["data"] is not None and time.time() - _cache["at"] < CACHE_TTL:
-            return _cache["data"]
-        try:
-            data = _fetch_releases()
-            _cache.update(at=time.time(), data=data)
-            store.write_json_atomic(_disk_cache_path(), data)
-            return data
-        except Exception:  # noqa: BLE001 - GitHub 不可达时用磁盘兜底
-            p = _disk_cache_path()
-            if p.exists():
-                try:
-                    return json.loads(p.read_text(encoding="utf-8"))
-                except (json.JSONDecodeError, OSError):
-                    pass
-            raise HTTPException(503, "暂时无法获取版本列表，请稍后再试") from None
+def _make_download_token(tag: str) -> str:
+    now = int(time.time())
+    return jwt.encode(
+        {"scope": "apk", "tag": tag, "iat": now, "exp": now + APK_TOKEN_TTL},
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
 
 
-def _prune_apk_cache(max_files: int = 3) -> None:
-    apks = sorted(RELEASES_DIR.glob("*.apk"), key=lambda path: path.stat().st_mtime, reverse=True)
-    for path in apks[max_files:]:
-        path.unlink(missing_ok=True)
+def _valid_download_token(tag: str, token: str | None) -> bool:
+    if not token:
+        return False
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+    except jwt.InvalidTokenError:
+        return False
+    return payload.get("scope") == "apk" and payload.get("tag") == tag
+
+
+def _has_valid_session_cookie(request: Request) -> bool:
+    cookie = request.cookies.get(auth.COOKIE_NAME)
+    if not cookie:
+        return False
+    payload = auth.decode_token(cookie)
+    if not payload or not payload.get("sub"):
+        return False
+    try:
+        user = store.get_user(int(payload["sub"]))
+    except (TypeError, ValueError):
+        return False
+    if not user:
+        return False
+    return int(payload.get("sv", 0)) == int(user.get("session_version") or 0)
 
 
 @router.get("")
-def list_releases(request: Request):
+def list_releases(request: Request, user: dict = Depends(auth.get_current_user)):
     security.hit(f"releases:{security.client_ip(request)}", 30, 60)
-    releases = [
-        {k: v for k, v in r.items() if k != "apk_url"}
-        for r in get_releases()
-    ]
+    releases = []
+    for release in get_releases():
+        item = {
+            key: value for key, value in release.items()
+            if key not in ("apk_file", "apk_url")
+        }
+        if release.get("apk_size") is not None:
+            token = _make_download_token(release["tag"])
+            item["download_url"] = (
+                f"/api/releases/{quote(release['tag'], safe='')}/apk?token={quote(token)}"
+            )
+        releases.append(item)
     return {"releases": releases}
 
 
 @router.get("/{tag}/apk")
-def download_apk(tag: str, request: Request):
+def download_apk(
+    tag: str,
+    request: Request,
+    token: str | None = Query(default=None),
+):
     ip = security.client_ip(request)
     if request.headers.get("range"):
         # Android/浏览器下载会用大量 Range 分段请求续传，逐段计数会误伤正常下载
@@ -114,28 +139,16 @@ def download_apk(tag: str, request: Request):
         security.hit(f"apk:{ip}", 20, 600, "下载过于频繁，请稍后再试")
     if not _TAG_RE.match(tag):
         raise HTTPException(404, "版本不存在")
+    if not _valid_download_token(tag, token) and not _has_valid_session_cookie(request):
+        raise HTTPException(401, "下载凭证无效或已过期，请登录后重新打开页面")
     rel = next((r for r in get_releases() if r["tag"] == tag), None)
-    if not rel or not rel.get("apk_url"):
+    if not rel or not rel.get("apk_file"):
         raise HTTPException(404, "该版本没有安装包")
 
-    RELEASES_DIR.mkdir(parents=True, exist_ok=True)
-    cached = RELEASES_DIR / f"{tag}.apk"
-    if not cached.exists():
-        with _apk_lock(tag):
-            if not cached.exists():  # 等锁期间可能已被其他请求下载好
-                tmp = RELEASES_DIR / f"{tag}.{threading.get_ident()}.part"
-                try:
-                    with httpx.stream("GET", rel["apk_url"], follow_redirects=True, timeout=120) as r:
-                        r.raise_for_status()
-                        with tmp.open("wb") as f:
-                            for chunk in r.iter_bytes(1 << 20):
-                                f.write(chunk)
-                    tmp.replace(cached)
-                    _prune_apk_cache()
-                except Exception:  # noqa: BLE001
-                    tmp.unlink(missing_ok=True)
-                    raise HTTPException(502, "安装包拉取失败，请稍后再试") from None
-
+    cached = RELEASES_DIR / str(rel["apk_file"])
+    with _apk_lock(tag):
+        if not cached.is_file():
+            raise HTTPException(404, "该版本没有安装包")
     filename = f"AI错题训练-{tag}.apk"
     return FileResponse(
         cached,

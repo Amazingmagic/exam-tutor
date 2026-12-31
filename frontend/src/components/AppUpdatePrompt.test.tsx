@@ -11,7 +11,7 @@ vi.mock('../api', () => ({ api: { listReleases: vi.fn() } }))
 
 const release = {
   tag: 'v1.2.0', name: 'AI错题训练 v1.2.0', body: '', published_at: null,
-  prerelease: false, apk_size: 1000,
+  prerelease: false, apk_size: 1000, download_url: '/api/releases/v1.2.0/apk?token=abc',
 }
 
 beforeEach(() => {
@@ -25,10 +25,10 @@ it('compares numeric versions without lexical ordering mistakes', () => {
 })
 
 it('routes native APK downloads through the system browser', () => {
-  expect(updateDownloadHref('v1.2.0', true, 'https:', 'example.com'))
-    .toBe('http://example.com/api/releases/v1.2.0/apk')
-  expect(updateDownloadHref('v1.2.0', false, 'https:', 'example.com'))
-    .toBe('/api/releases/v1.2.0/apk')
+  expect(updateDownloadHref('/api/releases/v1.2.0/apk?token=abc', true, 'https:', 'example.com'))
+    .toBe('http://example.com/api/releases/v1.2.0/apk?token=abc')
+  expect(updateDownloadHref('/api/releases/v1.2.0/apk?token=abc', false, 'https:', 'example.com'))
+    .toBe('/api/releases/v1.2.0/apk?token=abc')
 })
 
 it('does not check for APK updates in a browser', () => {
@@ -45,7 +45,7 @@ it('offers the newer APK to an outdated native app', async () => {
 
   expect(await screen.findByRole('dialog', { name: '发现新版本' })).toBeInTheDocument()
   expect(screen.getByText('当前版本 1.1.0，可以更新到 v1.2.0。')).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: '下载更新' })).toHaveAttribute('href', '/api/releases/v1.2.0/apk')
+  expect(screen.getByRole('link', { name: '下载更新' })).toHaveAttribute('href', '/api/releases/v1.2.0/apk?token=abc')
 })
 
 it('stays quiet when the native app is already current', async () => {

@@ -23,7 +23,7 @@
 - 🖼 **按需配图**：带图题目记录配图描述，需要时由 AI 生成 SVG，展示在错题、讲解和训练题中。
 - 🧑‍🎓 **孩子档案**：单孩子档案；家长可开通学生登录账号，管理员可重置密码。
 - 🧭 **完整教程**：首次登录向导、页面导览、按角色区分的教程中心、FAQ。
-- 💾 **运维友好**：SQLite WAL 数据库，支持热备份；提供 systemd 服务样例与 GitHub Actions 安卓 APK 构建。
+- 💾 **运维友好**：SQLite WAL 数据库，支持热备份；提供 systemd 服务样例与 GitHub Actions 安卓 APK 构建校验（APK 私有分发）。
 
 ## 三、与原项目的比较
 
@@ -148,7 +148,7 @@ cd frontend && npm run build && cd ..
    - 管理员和家长可以新增、编辑、删除素材；知识点词典仍仅管理员维护，学生只能使用生成结果。
    - 每个背景准备 3～5 道同题材例题即可，人物、地点、活动和道具写得越具体，生成的应用题越贴合孩子的兴趣。
 
-### 7. 安卓 APK（可选）
+### 7. 安卓 APK（可选，私有分发）
 
 仓库的 GitHub Actions 工作流 `Android APK` 会在构建时动态生成 Capacitor 配置，**不把服务器地址写进仓库**。在你的 GitHub 仓库 `Settings → Secrets and variables → Actions → Variables` 添加：
 
@@ -156,20 +156,30 @@ cd frontend && npm run build && cd ..
 |---|---|
 | `APP_SERVER_URL` | 你的 HTTPS 服务地址，如 `https://your.domain` |
 | `VITE_ICP_NUMBER` | 可选，备案号 |
-| `ANDROID_DEBUG_KEYSTORE_BASE64`（Secret） | 固定安卓签名密钥（调试 keystore 的 Base64，别名 `androiddebugkey`、密码 `android`）。不配置时每次构建都会使用临时签名，后续版本无法覆盖安装 |
+| `ANDROID_DEBUG_KEYSTORE_BASE64`（Secret） | 固定安卓签名密钥（调试 keystore 的 Base64，别名 `androiddebugkey`、密码 `android`）。不配置时每次构建都会使用临时签名，后续版本可能无法覆盖安装 |
 
-然后手动运行 `Android APK` 工作流或在 `main` 推送 / 推送 `v*` 标签触发构建，产物在 Actions Artifacts 下载。
+工作流会在 `main` 推送、推送 `v*` 标签或手动触发时构建并校验 APK，但**公开仓库不再上传 Artifacts 或发布 GitHub Release**（公开仓库的 Release/Artifacts 对所有人可见）。APK 采用服务器私有分发：
 
-发布正式版本时，请先同步修改 `frontend/package.json`（以及 `frontend/package-lock.json` 中的版本号），提交后创建同名带注释标签并推送，例如：
+1. 修改 `frontend/package.json`（以及 `frontend/package-lock.json`）版本号，提交并创建同名标签，触发 Actions 校验构建。
+2. 在可信环境生成同版本 APK 后，将文件上传到服务器 `data/releases/<tag>.apk`。
+3. 在服务器 `data/releases/releases.json` 登记发布信息：
 
-```bash
-git tag -a v1.3.6 -m "AI错题训练 v1.3.6
-
-- 更新版本说明"
-git push origin v1.3.6
+```json
+[
+  {
+    "tag": "v1.3.6",
+    "name": "AI错题训练 v1.3.6",
+    "body": "更新说明",
+    "published_at": "2026-12-31T05:55:34Z",
+    "prerelease": false
+  }
+]
 ```
 
-工作流会构建 APK 并自动发布 GitHub Release，站内下载页 `/download` 与 APP 内更新检查会自动读取新版本。APP 内「下载更新」在原生端会交给系统浏览器下载，安装前请确认 APK 版本号确实高于当前版本；若旧包使用了不同的签名，首次需要先卸载旧版再安装新版，之后更新即可直接覆盖安装。
+4. 后端 `/api/releases` 会读取服务器本地清单，**必须登录后才能访问**；返回的下载链接带有 6 小时有效的签名 token，供 App 内更新跳转系统浏览器下载。
+5. 站内 `/download` 页面同样需要登录后才能打开。
+
+APP 内「下载更新」在原生端会交给系统浏览器下载，安装前请确认 APK 版本号确实高于当前版本；若旧包使用了不同的签名，首次需要先卸载旧版再安装新版，之后更新即可直接覆盖安装。
 
 ### 8. 服务器部署示例（systemd + HTTPS）
 

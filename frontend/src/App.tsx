@@ -90,7 +90,6 @@ const router = createBrowserRouter([
     errorElement: <RouteErrorBoundary />,
     children: [
       { path: '/login', element: <LoginPage /> },
-      { path: '/download', element: <Suspense fallback={<div className="flex justify-center py-20" role="status"><Spinner className="h-8 w-8" /></div>}><DownloadPage /></Suspense> },
       {
         element: <Protected />,
         children: [
@@ -106,6 +105,7 @@ const router = createBrowserRouter([
           },
           { path: '/guide', element: <GuidePage /> },
           { path: '/settings', element: <SettingsPage /> },
+          { path: '/download', element: <Suspense fallback={<div className="flex justify-center py-20" role="status"><Spinner className="h-8 w-8" /></div>}><DownloadPage /></Suspense> },
         ],
       },
       { path: '*', element: <Navigate to="/" replace /> },

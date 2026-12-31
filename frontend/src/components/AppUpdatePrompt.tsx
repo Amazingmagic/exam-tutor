@@ -23,12 +23,11 @@ export function isNewerVersion(candidate: string, current: string) {
   return false
 }
 
-export function updateDownloadHref(tag: string, native: boolean, protocol: string, host: string): string {
-  const path = `/api/releases/${encodeURIComponent(tag)}/apk`
+export function updateDownloadHref(downloadPath: string, native: boolean, protocol: string, host: string): string {
   // Capacitor 的 WebView 对同源 APK 下载不会交给系统安装器：
   // 换成 http 地址会让 Capacitor 走外部浏览器，由浏览器下载并安装 APK。
-  if (native && protocol === 'https:') return `http://${host}${path}`
-  return path
+  if (native && protocol === 'https:') return `http://${host}${downloadPath}`
+  return downloadPath
 }
 
 export function AppUpdatePrompt() {
@@ -62,7 +61,12 @@ export function AppUpdatePrompt() {
       }
     }
 
+    const onLogin = () => {
+      lastChecked = 0
+      void check(true)
+    }
     void check(true)
+    window.addEventListener('exam-tutor:login', onLogin)
     const listener = NativeApp.addListener('appStateChange', ({ isActive }) => {
       if (isActive) void check()
     }).catch(() => null)
@@ -70,6 +74,7 @@ export function AppUpdatePrompt() {
     return () => {
       mounted = false
       window.clearInterval(timer)
+      window.removeEventListener('exam-tutor:login', onLogin)
       void listener.then((handle) => handle?.remove())
     }
   }, [dismissedTag])
@@ -92,7 +97,7 @@ export function AppUpdatePrompt() {
         <button onClick={() => { setDismissedTag(update.tag); setUpdate(null) }} className="btn-ghost px-4">稍后再说</button>
         <a
           href={updateDownloadHref(
-            update.tag,
+            update.download_url ?? `/api/releases/${encodeURIComponent(update.tag)}/apk`,
             Capacitor.isNativePlatform(),
             window.location.protocol,
             window.location.host,

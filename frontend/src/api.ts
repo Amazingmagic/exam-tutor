@@ -38,7 +38,7 @@ export class ApiError extends Error {
 export const UNAUTHORIZED_EVENT = 'exam-tutor:unauthorized'
 
 function notifyUnauthorized(path: string) {
-  if (path === '/api/auth/login' || path === '/api/auth/register') return
+  if (path === '/api/auth/login' || path === '/api/auth/register' || path === '/api/releases') return
   window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT, { detail: { path } }))
 }
 
