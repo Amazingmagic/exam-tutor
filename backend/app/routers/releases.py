@@ -106,7 +106,12 @@ def list_releases(request: Request):
 
 @router.get("/{tag}/apk")
 def download_apk(tag: str, request: Request):
-    security.hit(f"apk:{security.client_ip(request)}", 10, 600, "下载过于频繁，请稍后再试")
+    ip = security.client_ip(request)
+    if request.headers.get("range"):
+        # Android/浏览器下载会用大量 Range 分段请求续传，逐段计数会误伤正常下载
+        security.hit(f"apk-range:{ip}", 600, 600, "下载过于频繁，请稍后再试")
+    else:
+        security.hit(f"apk:{ip}", 20, 600, "下载过于频繁，请稍后再试")
     if not _TAG_RE.match(tag):
         raise HTTPException(404, "版本不存在")
     rel = next((r for r in get_releases() if r["tag"] == tag), None)
