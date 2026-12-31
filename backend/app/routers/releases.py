@@ -22,7 +22,7 @@ from ..config import DATA_DIR
 
 router = APIRouter(prefix="/api/releases", tags=["releases"])
 
-REPO = "Winner-Nick/exam-tutor"
+REPO = "Amazingmagic/exam-tutor"
 RELEASES_DIR = DATA_DIR / "releases"
 CACHE_TTL = 600  # 版本列表缓存 10 分钟
 

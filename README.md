@@ -145,6 +145,17 @@ cd frontend && npm run build && cd ..
 
 然后手动运行 `Android APK` 工作流或在 `main` 推送 / 推送 `v*` 标签触发构建，产物在 Actions Artifacts 下载。
 
+发布正式版本时，请先同步修改 `frontend/package.json`（以及 `frontend/package-lock.json` 中的版本号），提交后创建同名带注释标签并推送，例如：
+
+```bash
+git tag -a v1.3.4 -m "AI错题训练 v1.3.4
+
+- 更新版本说明"
+git push origin v1.3.4
+```
+
+工作流会构建 APK 并自动发布 GitHub Release，站内下载页 `/download` 与 APP 内更新检查会自动读取新版本。
+
 ### 7. 服务器部署示例（systemd + HTTPS）
 
 1. 将项目放到 `/opt/exam-tutor`，创建运行用户（如 `examtutor`），安装依赖并构建前端、配置 `.env`。
