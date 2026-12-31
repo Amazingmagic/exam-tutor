@@ -1,7 +1,7 @@
 # 自动构建并校验安卓 APK（Capacitor 套壳，WebView 直连你的服务器）。
 # 服务器地址不写进仓库：在 Settings -> Secrets and variables -> Actions -> Variables
 # 配置 APP_SERVER_URL（如 https://your.domain）。
-# 公开仓库不再上传 Artifacts 或发布 GitHub Release；APK 由维护者私密上传到自己的服务器。
+# 公开仓库不上传 Artifacts 或发布 GitHub Release；推送 v* 标签时通过 SSH 私密上传到自己的服务器。
 name: Android APK
 
 on:
@@ -131,3 +131,98 @@ jobs:
             echo "actual signer:   $ACTUAL"
             test "$EXPECTED" = "$ACTUAL"
           fi
+
+      - name: Rename artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cp frontend/android/app/build/outputs/apk/debug/app-debug.apk ExamTutor.apk
+
+      - name: Prepare private release metadata
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git fetch --depth=1 origin "+${GITHUB_REF}:${GITHUB_REF}"
+          git tag -l --format='%(contents)' "${GITHUB_REF_NAME}" > release-notes.md
+          python3 - <<'PY'
+          import datetime, json, os
+          tag = os.environ["GITHUB_REF_NAME"]
+          body = open("release-notes.md", encoding="utf-8").read().strip()
+          payload = {
+              "tag": tag,
+              "name": f"AI错题训练 {tag}",
+              "body": body,
+              "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "prerelease": False,
+          }
+          open("release-meta.json", "w", encoding="utf-8").write(json.dumps(payload, ensure_ascii=False))
+          PY
+
+      - name: Configure private deploy SSH
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_SSH_KNOWN_HOSTS" ]; then
+            echo "::error::请配置 DEPLOY_SSH_KEY 与 DEPLOY_SSH_KNOWN_HOSTS Secrets"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Upload APK to private server
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_SSH_HOST" ] || [ -z "$DEPLOY_SSH_USER" ]; then
+            echo "::error::请配置 DEPLOY_SSH_HOST 与 DEPLOY_SSH_USER Secrets"
+            exit 1
+          fi
+          case "$RELEASE_TAG" in
+            v[0-9A-Za-z._-]*) ;;
+            *) echo "::error::非法标签 $RELEASE_TAG"; exit 1 ;;
+          esac
+          SSH_OPTS="-i $HOME/.ssh/deploy_key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o BatchMode=yes"
+          REMOTE="${DEPLOY_SSH_USER}@${DEPLOY_SSH_HOST}"
+          scp $SSH_OPTS ExamTutor.apk "$REMOTE:/opt/exam-tutor/data/releases/.${RELEASE_TAG}.apk.tmp"
+          scp $SSH_OPTS release-meta.json "$REMOTE:/opt/exam-tutor/data/releases/.${RELEASE_TAG}.json.tmp"
+          ssh $SSH_OPTS "$REMOTE" "python3 - '${RELEASE_TAG}'" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+          tag = sys.argv[1]
+          if not re.fullmatch(r"[A-Za-z0-9._-]{1,50}", tag):
+              raise SystemExit("invalid tag")
+          releases = Path("/opt/exam-tutor/data/releases")
+          apk_tmp = releases / f".{tag}.apk.tmp"
+          meta_tmp = releases / f".{tag}.json.tmp"
+          apk = releases / f"{tag}.apk"
+          os.replace(apk_tmp, apk)
+          meta = json.loads(meta_tmp.read_text(encoding="utf-8"))
+          meta_tmp.unlink()
+          meta["tag"] = tag
+          manifest_path = releases / "releases.json"
+          try:
+              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+              if not isinstance(manifest, list):
+                  manifest = []
+          except (OSError, json.JSONDecodeError):
+              manifest = []
+          manifest = [item for item in manifest if isinstance(item, dict) and item.get("tag") != tag]
+          manifest.insert(0, meta)
+          manifest = manifest[:5]
+          tmp_manifest = releases / ".releases.json.tmp"
+          tmp_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+          os.replace(tmp_manifest, manifest_path)
+          keep = {f"{item['tag']}.apk" for item in manifest if item.get("tag")}
+          for path in releases.glob("*.apk"):
+              if path.name not in keep:
+                  path.unlink()
+          PY
+          ssh $SSH_OPTS "$REMOTE" "chown -R examtutor:examtutor /opt/exam-tutor/data/releases"

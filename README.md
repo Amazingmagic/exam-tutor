@@ -157,12 +157,20 @@ cd frontend && npm run build && cd ..
 | `APP_SERVER_URL` | 你的 HTTPS 服务地址，如 `https://your.domain` |
 | `VITE_ICP_NUMBER` | 可选，备案号 |
 | `ANDROID_DEBUG_KEYSTORE_BASE64`（Secret） | 固定安卓签名密钥（调试 keystore 的 Base64，别名 `androiddebugkey`、密码 `android`）。不配置时每次构建都会使用临时签名，后续版本可能无法覆盖安装 |
+| `DEPLOY_SSH_HOST`（Secret） | 你的服务器地址，例如 `203.0.113.10` |
+| `DEPLOY_SSH_USER`（Secret） | 服务器 SSH 用户，例如 `root` |
+| `DEPLOY_SSH_KEY`（Secret） | 用于上传 APK 的 SSH 私钥内容 |
+| `DEPLOY_SSH_KNOWN_HOSTS`（Secret） | 服务器 `known_hosts` 内容，用于严格校验服务器主机指纹 |
 
-工作流会在 `main` 推送、推送 `v*` 标签或手动触发时构建并校验 APK，但**公开仓库不再上传 Artifacts 或发布 GitHub Release**（公开仓库的 Release/Artifacts 对所有人可见）。APK 采用服务器私有分发：
+工作流在 `main` 推送或手动触发时构建并校验 APK；**推送匹配版本号的 `v*` 标签时**，除构建校验外还会通过 SSH 私密上传到服务器：
 
-1. 修改 `frontend/package.json`（以及 `frontend/package-lock.json`）版本号，提交并创建同名标签，触发 Actions 校验构建。
-2. 在可信环境生成同版本 APK 后，将文件上传到服务器 `data/releases/<tag>.apk`。
-3. 在服务器 `data/releases/releases.json` 登记发布信息：
+1. 修改 `frontend/package.json`（以及 `frontend/package-lock.json`）版本号，提交后创建同名带注释标签并推送，例如 `git tag -a v1.3.6 -m "更新说明" && git push origin v1.3.6`。
+2. 工作流构建并校验 APK 的版本号与签名后，把 APK 上传到服务器 `data/releases/<tag>.apk`，并自动更新 `data/releases/releases.json` 清单。
+3. 公开仓库不上传 Actions Artifacts，也不发布 GitHub Release，APK 不会出现在 GitHub 上。
+4. 后端 `/api/releases` 读取服务器本地清单，**必须登录后才能访问**；返回的下载链接带有 6 小时有效的签名 token，供 App 内更新跳转系统浏览器下载。
+5. 站内 `/download` 页面同样需要登录后才能打开。
+
+如需手动发布，也可以把 APK 放到服务器 `data/releases/<tag>.apk` 并更新 `data/releases/releases.json`：
 
 ```json
 [
@@ -175,9 +183,6 @@ cd frontend && npm run build && cd ..
   }
 ]
 ```
-
-4. 后端 `/api/releases` 会读取服务器本地清单，**必须登录后才能访问**；返回的下载链接带有 6 小时有效的签名 token，供 App 内更新跳转系统浏览器下载。
-5. 站内 `/download` 页面同样需要登录后才能打开。
 
 APP 内「下载更新」在原生端会交给系统浏览器下载，安装前请确认 APK 版本号确实高于当前版本；若旧包使用了不同的签名，首次需要先卸载旧版再安装新版，之后更新即可直接覆盖安装。
 
