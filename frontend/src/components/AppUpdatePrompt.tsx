@@ -23,6 +23,14 @@ export function isNewerVersion(candidate: string, current: string) {
   return false
 }
 
+export function updateDownloadHref(tag: string, native: boolean, protocol: string, host: string): string {
+  const path = `/api/releases/${encodeURIComponent(tag)}/apk`
+  // Capacitor 的 WebView 对同源 APK 下载不会交给系统安装器：
+  // 换成 http 地址会让 Capacitor 走外部浏览器，由浏览器下载并安装 APK。
+  if (native && protocol === 'https:') return `http://${host}${path}`
+  return path
+}
+
 export function AppUpdatePrompt() {
   const [currentVersion, setCurrentVersion] = useState('')
   const [update, setUpdate] = useState<Release | null>(null)
@@ -82,7 +90,15 @@ export function AppUpdatePrompt() {
       <p className="mt-4 text-sm leading-6 text-ink2">下载后打开 APK 按提示安装即可，已有账号和学习数据不会受影响。</p>
       <div className="mt-5 flex justify-end gap-2">
         <button onClick={() => { setDismissedTag(update.tag); setUpdate(null) }} className="btn-ghost px-4">稍后再说</button>
-        <a href={`/api/releases/${encodeURIComponent(update.tag)}/apk`} className="btn-primary px-5">
+        <a
+          href={updateDownloadHref(
+            update.tag,
+            Capacitor.isNativePlatform(),
+            window.location.protocol,
+            window.location.host,
+          )}
+          className="btn-primary px-5"
+        >
           <Icon name="download" size={16} />下载更新
         </a>
       </div>

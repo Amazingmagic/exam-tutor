@@ -74,12 +74,27 @@ jobs:
           npx @capacitor/assets generate --android \
             --iconBackgroundColor '#EAF5EC' --iconBackgroundColorDark '#EAF5EC' \
             --splashBackgroundColor '#EAF5EC' --splashBackgroundColorDark '#EAF5EC'
-          sed -i 's/versionCode 1/versionCode ${{ github.run_number }}/; s/versionName "1.0.0"/versionName "'"$VERSION_NAME"'"/' \
+          sed -i "s/versionCode [0-9][0-9]*/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"[^\"]*\"/versionName \"${VERSION_NAME}\"/" \
             android/app/build.gradle
+          grep -E 'versionCode|versionName' android/app/build.gradle
+          grep -q "versionName \"${VERSION_NAME}\"" android/app/build.gradle
           # 拍照上传需要相机权限
           sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />#' \
             android/app/src/main/AndroidManifest.xml
           npx cap sync android
+
+      - name: Prepare Android signing key
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > ~/.android/debug.keystore
+            chmod 600 ~/.android/debug.keystore
+            echo "已使用仓库配置的固定签名密钥"
+          else
+            echo "::warning::未配置 ANDROID_DEBUG_KEYSTORE_BASE64，本次使用临时调试签名，后续版本可能无法覆盖安装"
+          fi
 
       - name: Build debug APK
         working-directory: frontend/android

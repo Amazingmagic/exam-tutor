@@ -138,23 +138,24 @@ cd frontend && npm run build && cd ..
 
 仓库的 GitHub Actions 工作流 `Android APK` 会在构建时动态生成 Capacitor 配置，**不把服务器地址写进仓库**。在你的 GitHub 仓库 `Settings → Secrets and variables → Actions → Variables` 添加：
 
-| 变量 | 说明 |
+| 变量/密钥 | 说明 |
 |---|---|
 | `APP_SERVER_URL` | 你的 HTTPS 服务地址，如 `https://your.domain` |
 | `VITE_ICP_NUMBER` | 可选，备案号 |
+| `ANDROID_DEBUG_KEYSTORE_BASE64`（Secret） | 固定安卓签名密钥（调试 keystore 的 Base64，别名 `androiddebugkey`、密码 `android`）。不配置时每次构建都会使用临时签名，后续版本无法覆盖安装 |
 
 然后手动运行 `Android APK` 工作流或在 `main` 推送 / 推送 `v*` 标签触发构建，产物在 Actions Artifacts 下载。
 
 发布正式版本时，请先同步修改 `frontend/package.json`（以及 `frontend/package-lock.json` 中的版本号），提交后创建同名带注释标签并推送，例如：
 
 ```bash
-git tag -a v1.3.4 -m "AI错题训练 v1.3.4
+git tag -a v1.3.5 -m "AI错题训练 v1.3.5
 
 - 更新版本说明"
-git push origin v1.3.4
+git push origin v1.3.5
 ```
 
-工作流会构建 APK 并自动发布 GitHub Release，站内下载页 `/download` 与 APP 内更新检查会自动读取新版本。
+工作流会构建 APK 并自动发布 GitHub Release，站内下载页 `/download` 与 APP 内更新检查会自动读取新版本。APP 内「下载更新」在原生端会交给系统浏览器下载，安装前请确认 APK 版本号确实高于当前版本；若旧包使用了不同的签名，首次需要先卸载旧版再安装新版，之后更新即可直接覆盖安装。
 
 ### 7. 服务器部署示例（systemd + HTTPS）
 

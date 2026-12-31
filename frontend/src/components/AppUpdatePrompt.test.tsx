@@ -3,7 +3,7 @@ import { App as NativeApp } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../api'
-import { AppUpdatePrompt, isNewerVersion } from './AppUpdatePrompt'
+import { AppUpdatePrompt, isNewerVersion, updateDownloadHref } from './AppUpdatePrompt'
 
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: vi.fn() } }))
 vi.mock('@capacitor/app', () => ({ App: { getInfo: vi.fn(), addListener: vi.fn() } }))
@@ -22,6 +22,13 @@ it('compares numeric versions without lexical ordering mistakes', () => {
   expect(isNewerVersion('v1.10.0', '1.9.9')).toBe(true)
   expect(isNewerVersion('v1.2.0', '1.2.0')).toBe(false)
   expect(isNewerVersion('v1.1.9', '1.2.0')).toBe(false)
+})
+
+it('routes native APK downloads through the system browser', () => {
+  expect(updateDownloadHref('v1.2.0', true, 'https:', 'exam-tutor.top'))
+    .toBe('http://exam-tutor.top/api/releases/v1.2.0/apk')
+  expect(updateDownloadHref('v1.2.0', false, 'https:', 'exam-tutor.top'))
+    .toBe('/api/releases/v1.2.0/apk')
 })
 
 it('does not check for APK updates in a browser', () => {
