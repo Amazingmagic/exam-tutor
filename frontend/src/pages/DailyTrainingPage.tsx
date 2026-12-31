@@ -84,7 +84,7 @@ export function DailyTrainingPage() {
     <div className="space-y-5">
       <PageHeader
         title="今日强化"
-        description="系统按知识点到期状态和错题数量自动挑选内容，每天生成 10 道题（选择题或图形填空）；提交前可修改，提交后只判卷一次。"
+        description="系统按知识点到期状态和错题数量自动挑选内容，每天生成 10 道题：5 道选择题、3 道填空题、2 道图形填空题；提交前可修改，提交后只判卷一次。"
         helpAnchor="daily"
       />
 
@@ -100,7 +100,7 @@ export function DailyTrainingPage() {
               <h2 className="font-serif text-xl font-bold text-ink">今天的强化还没开始</h2>
             </div>
             <p className="text-sm leading-6 text-ink2">
-              将根据当前到期状态和错题数量，自动选出最多 5 个知识点，共生成 10 道题（选择题或图形填空）。题目基于素材库背景，需要配图的题目会自动配图。
+              将根据当前到期状态和错题数量，自动选出最多 5 个知识点，共生成 10 道题：5 道选择题、3 道填空题、2 道图形填空题。题目基于素材库背景，需要配图的题目会自动配图。
             </p>
             <button type="button" disabled={start.isPending} onClick={() => start.mutate()} className="btn-primary px-6">
               {start.isPending ? '正在开始…' : '开始今日强化'}
@@ -119,7 +119,7 @@ export function DailyTrainingPage() {
           <Spinner className="mt-1 h-5 w-5" />
           <div>
             <p className="text-sm font-semibold">AI 正在出题…</p>
-            <p className="mt-1 text-xs leading-5 text-ink2">正在按知识点生成 10 道题并按需绘制配图，通常需要几十秒，请稍候，本页会自动刷新。</p>
+            <p className="mt-1 text-xs leading-5 text-ink2">正在按知识点生成 5 道选择题、3 道填空题、2 道图形填空题并按需绘制配图，通常需要几十秒，请稍候，本页会自动刷新。</p>
           </div>
         </section>
       ) : session.status === 'failed' ? (

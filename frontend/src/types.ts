@@ -100,6 +100,12 @@ export interface DiagramData {
   blanks: DiagramBlank[]
 }
 
+export interface TextBlank {
+  id: string
+  label: string
+  answer?: string
+}
+
 export interface DiagramBlankResult {
   id: string
   label: string
@@ -232,12 +238,13 @@ export interface TrainingQuestion {
   index: number
   knowledge_point_id: number
   knowledge_point: string
-  question_type?: 'single_choice' | 'diagram_fill'
+  question_type?: 'single_choice' | 'fill_blank' | 'diagram_fill'
   stem: string
   options: Record<string, string>
   figure_description?: string
   figure_svg?: string
   diagram?: DiagramData | null
+  blanks?: TextBlank[]
   material_used?: boolean
   needs_figure?: boolean
   selected_option?: string | null
@@ -252,7 +259,7 @@ export interface TrainingQuestion {
 
 export interface TrainingResultQuestion {
   id: string
-  question_type?: 'single_choice' | 'diagram_fill'
+  question_type?: 'single_choice' | 'fill_blank' | 'diagram_fill'
   selected_option?: string
   selected_answers?: Record<string, string>
   blank_results?: DiagramBlankResult[]

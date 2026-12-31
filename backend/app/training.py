@@ -17,6 +17,11 @@ logger = logging.getLogger(__name__)
 DAILY_COUNT = 10
 DAILY_KP_LIMIT = 5
 GENERATION_WORKERS = 4
+# 今日强化固定题型配比：5 道选择题、3 道填空题、2 道图形填空题
+DAILY_QUESTION_TYPES = [
+    "single_choice", "fill_blank", "single_choice", "diagram_fill", "single_choice",
+    "fill_blank", "single_choice", "diagram_fill", "fill_blank", "single_choice",
+]
 
 _daily_lock = threading.Lock()
 _comprehensive_lock = threading.Lock()
@@ -30,8 +35,33 @@ class TrainingError(RuntimeError):
         self.status_code = status_code
 
 
+def _daily_question_types(count: int) -> list[str]:
+    return [DAILY_QUESTION_TYPES[index % len(DAILY_QUESTION_TYPES)] for index in range(count)]
+
+
+def _question_type(question: dict) -> str:
+    explicit = question.get("question_type")
+    if explicit in ("single_choice", "fill_blank", "diagram_fill"):
+        return str(explicit)
+    if question.get("diagram"):
+        return "diagram_fill"
+    if question.get("blanks") and not question.get("options"):
+        return "fill_blank"
+    return "single_choice"
+
+
 def _is_diagram_question(question: dict) -> bool:
-    return question.get("question_type") == "diagram_fill" or bool(question.get("diagram"))
+    return _question_type(question) == "diagram_fill"
+
+
+def _is_blanks_question(question: dict) -> bool:
+    return _question_type(question) in ("diagram_fill", "fill_blank")
+
+
+def _question_blanks(question: dict) -> dict:
+    if _question_type(question) == "diagram_fill":
+        return question.get("diagram") or {}
+    return {"blanks": question.get("blanks") or []}
 
 
 def _resolve_student_id(user: dict) -> int | None:
@@ -127,7 +157,10 @@ def _pick_materials(total: int) -> list[dict | None]:
     return out
 
 
-def _generate_one(index: int, kp: dict, material: dict | None, samples: list[dict]) -> dict:
+def _generate_one(
+    index: int, kp: dict, material: dict | None, samples: list[dict],
+    question_type: str | None = None,
+) -> dict:
     last_error: Exception | None = None
     for attempt in range(2):
         try:
@@ -135,11 +168,15 @@ def _generate_one(index: int, kp: dict, material: dict | None, samples: list[dic
                 prompts.TRAINING_QUESTION_SYSTEM,
                 prompts.training_question_user(
                     kp, material=material, sample_mistakes=samples,
-                    variant=index + attempt + 1,
+                    variant=index + attempt + 1, question_type=question_type,
                 ),
                 max_tokens=3000,
             )
             data = llm_schemas.validate_training_question(res)
+            if question_type and data["question_type"] != question_type:
+                raise ValueError(
+                    f"指定题型 {question_type}，但模型返回 {data['question_type']}"
+                )
             if data["question_type"] == "diagram_fill":
                 diagram = data.get("diagram")
                 if not diagram:
@@ -160,6 +197,29 @@ def _generate_one(index: int, kp: dict, material: dict | None, samples: list[dic
                     "figure_description": data["diagram_description"],
                     "figure_svg": diagram["svg"],
                     "diagram": diagram,
+                    "blanks": [],
+                    "material_used": data["material_used"],
+                }
+            if data["question_type"] == "fill_blank":
+                blanks = [
+                    {"id": f"b{blank_index + 1}", "label": blank["label"], "answer": blank["answer"]}
+                    for blank_index, blank in enumerate(data["blanks"])
+                ]
+                return {
+                    "id": f"q{index + 1}",
+                    "index": index,
+                    "knowledge_point_id": int(kp["knowledge_point_id"]),
+                    "knowledge_point": kp["knowledge_point"],
+                    "question_type": "fill_blank",
+                    "stem": data["stem"],
+                    "options": {},
+                    "correct_option": "",
+                    "analysis": data["analysis"],
+                    "needs_figure": False,
+                    "figure_description": "",
+                    "figure_svg": "",
+                    "diagram": None,
+                    "blanks": blanks,
                     "material_used": data["material_used"],
                 }
             figure_svg = ""
@@ -184,6 +244,7 @@ def _generate_one(index: int, kp: dict, material: dict | None, samples: list[dic
                 "figure_description": data["figure_description"],
                 "figure_svg": figure_svg,
                 "diagram": None,
+                "blanks": [],
                 "material_used": data["material_used"],
             }
         except Exception as exc:  # noqa: BLE001
@@ -212,6 +273,10 @@ def _run_generation(session_id: str) -> None:
             for item in plan
         }
         questions: list[dict | None] = [None] * len(slots)
+        forced_types: list[str | None] = (
+            list(_daily_question_types(len(slots))) if session.get("kind") == "daily"
+            else [None] * len(slots)
+        )
         with ThreadPoolExecutor(max_workers=GENERATION_WORKERS) as pool:
             futures = {}
             for index, (slot, material) in enumerate(zip(slots, materials)):
@@ -224,6 +289,7 @@ def _run_generation(session_id: str) -> None:
                 future = pool.submit(
                     _generate_one, index, kp, material,
                     samples_by_kp.get(int(slot["knowledge_point_id"]), []),
+                    forced_types[index],
                 )
                 futures[future] = index
             for future, index in futures.items():
@@ -247,13 +313,13 @@ def _normalize_answers(questions: list[dict], answers: dict | None) -> dict:
         question = by_id.get(key)
         if question is None:
             continue
-        if _is_diagram_question(question):
+        if _is_blanks_question(question):
             if raw is None or raw == "":
                 continue
             if not isinstance(raw, dict):
-                raise TrainingError("图形填空答案格式不正确", 422)
-            diagram = question.get("diagram") or {}
-            valid_ids = {str(b.get("id")) for b in diagram.get("blanks") or []}
+                raise TrainingError("填空答案格式不正确", 422)
+            blanks_source = _question_blanks(question)
+            valid_ids = {str(b.get("id")) for b in blanks_source.get("blanks") or []}
             values: dict[str, str] = {}
             for blank_id, text in raw.items():
                 bid = str(blank_id)
@@ -300,10 +366,17 @@ def _public_questions_and_result(session: dict) -> tuple[list[dict], dict | None
     for q in questions:
         item = dict(q)
         qid = str(q["id"])
-        diagram_question = _is_diagram_question(q)
-        item["question_type"] = "diagram_fill" if diagram_question else "single_choice"
-        if diagram_question:
+        qtype = _question_type(q)
+        item["question_type"] = qtype
+        blanks_question = _is_blanks_question(q)
+        if qtype == "diagram_fill":
             item["diagram"] = diagrams.strip_diagram_answers(q.get("diagram") or {})
+        elif qtype == "fill_blank":
+            item["blanks"] = [
+                {key: value for key, value in blank.items() if key != "answer"}
+                for blank in q.get("blanks") or []
+            ]
+        if blanks_question:
             selected_answers = answers.get(qid)
             item["selected_answers"] = selected_answers if isinstance(selected_answers, dict) else {}
         else:
@@ -311,7 +384,7 @@ def _public_questions_and_result(session: dict) -> tuple[list[dict], dict | None
         if submitted:
             detail = per_question.get(qid, {})
             item["is_correct"] = bool(detail.get("is_correct"))
-            if diagram_question and detail.get("blank_results"):
+            if blanks_question and detail.get("blank_results"):
                 item["blank_results"] = detail["blank_results"]
             if detail.get("archived_mistake_id"):
                 item["archived_mistake_id"] = detail["archived_mistake_id"]
@@ -361,20 +434,21 @@ def submit_session(session_id: str, answers: dict[str, str], user: dict) -> dict
         correct_count = 0
         for q in questions:
             qid = str(q["id"])
-            if _is_diagram_question(q):
+            if _is_blanks_question(q):
                 selected = clean.get(qid)
                 if not isinstance(selected, dict):
                     raise TrainingError("请填写所有空格后再提交", 422)
-                missing_labels = diagrams.missing_blank_labels(q.get("diagram") or {}, selected)
+                blanks_source = _question_blanks(q)
+                missing_labels = diagrams.missing_blank_labels(blanks_source, selected)
                 if missing_labels:
                     raise TrainingError(f"请填写所有空格后再提交（还缺：{'、'.join(missing_labels)}）", 422)
-                graded = diagrams.grade_diagram(q.get("diagram") or {}, selected)
+                graded = diagrams.grade_diagram(blanks_source, selected)
                 is_correct = bool(graded["is_correct"])
                 if is_correct:
                     correct_count += 1
                 per_question.append({
                     "id": qid,
-                    "question_type": "diagram_fill",
+                    "question_type": _question_type(q),
                     "selected_answers": graded["selected_answers"],
                     "blank_results": graded["blank_results"],
                     "is_correct": is_correct,
@@ -417,19 +491,22 @@ def submit_session(session_id: str, answers: dict[str, str], user: dict) -> dict
                                 if item["is_correct"]:
                                     continue
                                 q = item["_question"]
-                                if _is_diagram_question(q):
+                                if _is_blanks_question(q):
                                     selected_answers = item.get("selected_answers") or {}
+                                    blanks_source = _question_blanks(q)
+                                    is_diagram = _question_type(q) == "diagram_fill"
                                     mistake_id, merged = mistakes_store.add_or_merge_training_mistake(
                                         knowledge_point_id=kp_id,
                                         knowledge_point=q["knowledge_point"],
                                         student_id=student_id,
                                         stem=q["stem"],
-                                        diagram=q.get("diagram") or {},
+                                        diagram=q.get("diagram") if is_diagram else None,
+                                        mistake_type="图形填空" if is_diagram else "填空题",
                                         student_answer_text=diagrams.format_diagram_answers(
-                                            q.get("diagram") or {}, selected_answers,
+                                            blanks_source, selected_answers,
                                         ),
                                         correct_answer_text=diagrams.format_correct_answers(
-                                            q.get("diagram") or {},
+                                            blanks_source,
                                         ),
                                         analysis=q.get("analysis") or "",
                                         figure_description=q.get("figure_description") or "",

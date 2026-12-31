@@ -461,6 +461,7 @@ def add_or_merge_training_mistake(
     figure_description: str | None,
     figure_svg: str | None,
     diagram: dict | None = None,
+    mistake_type: str | None = None,
     student_answer_text: str | None = None,
     correct_answer_text: str | None = None,
     now: float | None = None,
@@ -470,7 +471,7 @@ def add_or_merge_training_mistake(
     stem_key = normalize_stem_key(stem)
     stored_student_answer = student_answer_text or selected_option or ""
     stored_correct_answer = correct_answer_text or correct_option or ""
-    question_type = "图形填空" if diagram else "选择题"
+    question_type = mistake_type or ("图形填空" if diagram else "选择题")
     stored_figure_svg = (diagram or {}).get("svg") or figure_svg
     conn = get_conn()
     with transaction():

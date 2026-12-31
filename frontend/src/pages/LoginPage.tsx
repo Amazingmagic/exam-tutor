@@ -9,7 +9,7 @@ import { useUi } from '../store'
 
 const FEATURES: { icon: IconName; title: string; desc: string }[] = [
   { icon: 'camera', title: '拍照添加错题', desc: 'AI 自动归纳知识点，不用再录整张试卷。' },
-  { icon: 'sparkles', title: '每日针对强化', desc: '按知识点到期和错题数量自动生成 10 道选择题。' },
+  { icon: 'sparkles', title: '每日针对强化', desc: '按知识点到期和错题数量自动生成 10 道题：5 选择、3 填空、2 图形填空。' },
   { icon: 'bookmark', title: '错题真正会复习', desc: 'AI 讲解、举一反三与考前综合突击。' },
 ]
 

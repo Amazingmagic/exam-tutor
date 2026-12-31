@@ -108,3 +108,43 @@ it('requires every diagram blank and grades blanks after submission', () => {
   expect(screen.getByText('②：4 → 正确 5')).toBeInTheDocument()
   expect(screen.getByText('①=3，②=5')).toBeInTheDocument()
 })
+
+it('renders inline fill blank inputs and grades each blank', () => {
+  const fillQuestion = {
+    id: 'q3', index: 0, knowledge_point_id: 1, knowledge_point: '加减法',
+    question_type: 'fill_blank' as const, stem: '12 + ___ = 20',
+    options: {}, figure_description: '', figure_svg: '', material_used: false,
+    blanks: [{ id: 'b1', label: '①' }],
+  }
+  const base = session({ questions: [fillQuestion] })
+  const onSubmit = vi.fn()
+  const { rerender } = render(
+    <TrainingQuiz session={base} answers={{}} onSelect={() => {}} onSubmit={onSubmit} />,
+  )
+  expect(screen.getByRole('button', { name: '提交并判卷' })).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('空格 ①'), { target: { value: '8' } })
+  rerender(
+    <TrainingQuiz session={base} answers={{ q3: { b1: '8' } }} onSelect={() => {}} onSubmit={onSubmit} />,
+  )
+  const submit = screen.getByRole('button', { name: '提交并判卷' })
+  expect(submit).toBeEnabled()
+  fireEvent.click(submit)
+  expect(onSubmit).toHaveBeenCalledTimes(1)
+
+  const submitted = session({
+    status: 'submitted',
+    questions: [{
+      ...fillQuestion,
+      selected_answers: { b1: '9' },
+      blank_results: [{ id: 'b1', label: '①', user_answer: '9', correct_answer: '8', is_correct: false }],
+      analysis: '20 - 12 = 8', is_correct: false,
+    }],
+    result: {
+      total: 1, correct_count: 0, wrong_count: 1, score_percent: 0,
+      questions: [{ id: 'q3', question_type: 'fill_blank', selected_answers: { b1: '9' }, is_correct: false }],
+    },
+  })
+  render(<TrainingQuiz session={submitted} answers={{}} onSelect={() => {}} onSubmit={() => {}} />)
+  expect(screen.getByText('①：9 → 正确 8')).toBeInTheDocument()
+  expect(screen.getByText('20 - 12 = 8')).toBeInTheDocument()
+})

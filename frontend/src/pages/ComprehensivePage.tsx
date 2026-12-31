@@ -65,7 +65,7 @@ export function ComprehensivePage() {
     <div className="space-y-5">
       <PageHeader
         title="综合突击"
-        description="考前模拟测试：覆盖所有有待复习错题的知识点，每个知识点 1 道题（选择题或图形填空）。只判卷，不写入错题库、不改变知识点到期，也不计入统计。"
+        description="考前模拟测试：覆盖所有有待复习错题的知识点，每个知识点 1 道题（选择题、填空题或图形填空）。只判卷，不写入错题库、不改变知识点到期，也不计入统计。"
         helpAnchor="comprehensive"
       />
 
@@ -81,7 +81,7 @@ export function ComprehensivePage() {
               <h2 className="font-serif text-xl font-bold text-ink">开始一套考前模拟</h2>
             </div>
             <p className="text-sm leading-6 text-ink2">
-              将覆盖当前 {query.data?.knowledge_point_count ?? 0} 个有待复习错题的知识点，每个知识点出 1 道题（选择题或图形填空），共 {query.data?.knowledge_point_count ?? 0} 题。
+              将覆盖当前 {query.data?.knowledge_point_count ?? 0} 个有待复习错题的知识点，每个知识点出 1 道题（选择题、填空题或图形填空），共 {query.data?.knowledge_point_count ?? 0} 题。
               开始后需完成并提交，不能中途放弃或重开。
             </p>
             <button type="button" disabled={start.isPending} onClick={() => start.mutate()} className="btn-primary px-6">

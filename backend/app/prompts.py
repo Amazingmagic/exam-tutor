@@ -208,31 +208,38 @@ def diagram_fill_user(description: str, stem: str, blanks: list[dict]) -> str:
 # 训练题（选择题）生成
 # ---------------------------------------------------------------------------
 
-TRAINING_QUESTION_SYSTEM = """你是一名小学数学出题老师。请围绕指定知识点只生成 1 道训练题：优先使用单项选择题；如果该知识点适合“在图形中填数/填空”，则生成图形填空题。
-只输出合法 JSON。
-一、单项选择题：
+TRAINING_QUESTION_SYSTEM = """你是一名小学数学出题老师。请围绕指定知识点只生成 1 道训练题。题型必须严格服从用户给出的「本题指定题型」；如果没有指定，则优先使用单项选择题，适合图形填空时使用图形填空题。
+只输出合法 JSON，下面是三种题型的 JSON 结构：
+一、单项选择题（question_type = single_choice）：
 {"question_type":"single_choice","stem":"题干","options":{"A":"选项内容","B":"选项内容","C":"选项内容","D":"选项内容"},"correct_option":"A","analysis":"简要解析，说明为什么正确、其他选项为什么错","needs_figure":false,"figure_description":"若需要配图，详细描述图中人物/物品/图形、数量、位置、动作；否则空字符串","material_used":false}
-二、图形填空题：
+二、填空题（question_type = fill_blank，无图，学生在题干空格中填答案）：
+{"question_type":"fill_blank","stem":"题干，每个空用 ___ 表示（例如：12 + ___ = 20）","blanks":[{"label":"①","answer":"8"}],"analysis":"简要解析，说明每个空为什么填这个答案","material_used":false}
+三、图形填空题（question_type = diagram_fill，学生在图形空格中填答案）：
 {"question_type":"diagram_fill","stem":"题干（说明在图中空格处填数或填空）","diagram_description":"详细描述图形结构、已知数、空位位置和关系，供绘图使用","blanks":[{"label":"①","answer":"3"},{"label":"②","answer":"5"}],"analysis":"简要解析，说明每个空为什么填这个答案","material_used":false}
 要求：
-- 必须是上面两种题型之一，不能混合。选择题必须正好 4 个选项 A、B、C、D，只有一个正确答案；图形填空题的 blanks 为 1～8 个空，每个空有唯一正确答案（可为数字或简单式子），标签用 ①②③ 等。
-- 若该知识点与图形、数阵、方格、图形填数、看图列式、位置/数量关系图等天然相关，优先选择 diagram_fill，让题目可以直接在图形中交互填写；纯文字应用题、计算题等保持 single_choice。不要为了使用图形填空而强行扭曲知识点。
+- 必须且只能输出一种题型；如果提供了「本题指定题型」，必须严格使用该题型，不得改成其他题型，也不能混用字段。
+- 选择题必须正好 4 个选项 A、B、C、D，只有一个正确答案，correct_option 必须是 A/B/C/D 之一。
+- 填空题使用 1～4 个空，blanks 数量必须与题干中 ___ 的数量一致；每个空有唯一确定答案，标签用 ①②③④ 等；不要输出 options、needs_figure 或 diagram_description。
+- 图形填空题使用 1～8 个空，每个空有唯一答案，标签用 ①②③④ 等；diagram_description 必须写清图形结构、已知数、空位位置，不能写答案；即使知识点偏文字，也要用线段图、数量关系图、位置图、数阵图等图形方式合理呈现该知识点并保证可解。
 - 题目必须紧扣给定知识点的数学思想/模型，不能偏离到其他知识点，不能直接照抄参考错题题干。
 - 若提供了「背景素材」，且本题不是纯算术题或纯图形题，应使用素材中的人物、地点、活动/道具把题目包装成生活应用题，并把 material_used 设为 true；若本题是纯算术题、纯图形题，或没有背景素材、背景不适合，则写素题面并把 material_used 设为 false。
-- 题干不得包含答案或解析；选择题的干扰项不能存在另一个也正确的可能；图形填空题的图形描述中不能写答案。
-- 只有选择题确实需要图（如几何图形、看图列式、位置/数量图示）时把 needs_figure 设为 true，并在 figure_description 中写清图中元素与数量，不能在配图描述里写答案；否则 needs_figure 为 false、figure_description 为空字符串。图形填空题不需要 needs_figure 字段。
+- 题干不得包含答案或解析；选择题的干扰项不能存在另一个也正确的可能；填空题和图形填空题的题干/图形描述中不能写答案。
+- 只有选择题确实需要图（如几何图形、看图列式、位置/数量图示）时把 needs_figure 设为 true，并在 figure_description 中写清图中元素与数量；否则 needs_figure 为 false、figure_description 为空字符串。填空题和图形填空题不需要 needs_figure 字段。
 - 用中文，适合小学生阅读，难度适中。"""
 
 
 def training_question_user(
     knowledge_point: dict, *, material: dict | None = None,
     sample_mistakes: list[dict] | None = None, variant: int = 1,
+    question_type: str | None = None,
 ) -> str:
     payload: dict = {
         "知识点": knowledge_point.get("name"),
         "知识点判别标准": knowledge_point.get("definition") or "",
         "本题序号": variant,
     }
+    if question_type:
+        payload["本题指定题型"] = question_type
     background = material_context(material)
     if background:
         payload["背景素材"] = background
@@ -246,7 +253,7 @@ def training_question_user(
             }
             for item in sample_mistakes[:2]
         ]
-    return "请生成 1 道针对该知识点的训练题（单选题或图形填空题）：\n" + json.dumps(payload, ensure_ascii=False) + "\n只输出合法 JSON。"
+    return "请生成 1 道针对该知识点的训练题；若给出「本题指定题型」，必须严格按该题型输出：\n" + json.dumps(payload, ensure_ascii=False) + "\n只输出合法 JSON。"
 
 
 # ---------------------------------------------------------------------------

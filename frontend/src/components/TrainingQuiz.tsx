@@ -1,6 +1,6 @@
 import type { TrainingAnswerValue, TrainingQuestion, TrainingSession } from '../types'
-import { diagramAnswersComplete } from '../utils/diagram'
 import { Icon } from './Icon'
+import { FillBlankQuestion } from './FillBlankQuestion'
 import { InteractiveDiagram } from './InteractiveDiagram'
 
 function svgDataUrl(svg: string): string {
@@ -11,6 +11,27 @@ const OPTION_KEYS = ['A', 'B', 'C', 'D']
 
 function isDiagramQuestion(question: TrainingQuestion): boolean {
   return question.question_type === 'diagram_fill' || !!question.diagram
+}
+
+function isFillBlankQuestion(question: TrainingQuestion): boolean {
+  return question.question_type === 'fill_blank'
+}
+
+function isBlankQuestion(question: TrainingQuestion): boolean {
+  return isDiagramQuestion(question) || isFillBlankQuestion(question)
+}
+
+function blanksForQuestion(question: TrainingQuestion): { id: string; label: string }[] {
+  if (isDiagramQuestion(question)) return question.diagram?.blanks ?? []
+  if (isFillBlankQuestion(question)) return question.blanks ?? []
+  return []
+}
+
+function blankValuesComplete(question: TrainingQuestion, value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const blanks = blanksForQuestion(question)
+  const values = value as Record<string, unknown>
+  return blanks.length > 0 && blanks.every((blank) => String(values[blank.id] ?? '').trim().length > 0)
 }
 
 function QuestionCard({
@@ -27,9 +48,11 @@ function QuestionCard({
   onAnswer?: (value: TrainingAnswerValue) => void
 }) {
   const diagram = isDiagramQuestion(question) ? question.diagram : null
+  const fillBlank = isFillBlankQuestion(question)
+  const blanks = fillBlank ? question.blanks ?? [] : []
   const correct = question.correct_option
   const selected = typeof answerValue === 'string' ? answerValue : undefined
-  const diagramValues = answerValue && typeof answerValue === 'object' ? answerValue : {}
+  const blankValues = answerValue && typeof answerValue === 'object' ? answerValue : {}
   const blankResults = Object.fromEntries((question.blank_results ?? []).map((item) => [item.id, item.is_correct]))
   return (
     <article className="card p-4 sm:p-5">
@@ -37,39 +60,36 @@ function QuestionCard({
         <span className="font-serif text-base font-bold">第 {index + 1} 题</span>
         <span className="badge bg-surface-2 text-ink2">{question.knowledge_point}</span>
         {diagram && <span className="badge bg-primary-50 text-primary-700 dark:bg-primary-950/35 dark:text-primary-300">图形填空</span>}
+        {fillBlank && <span className="badge bg-primary-50 text-primary-700 dark:bg-primary-950/35 dark:text-primary-300">填空题</span>}
         {submitted && (
           <span className={`badge ml-auto ${question.is_correct ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/35 dark:text-emerald-200' : 'bg-rose-50 text-rose-700 dark:bg-rose-950/35 dark:text-rose-200'}`}>
             {question.is_correct ? '答对' : '答错'}
           </span>
         )}
       </div>
-      <p className="mt-3 text-[15px] leading-7 whitespace-pre-wrap">{question.stem}</p>
+      {!fillBlank && <p className="mt-3 text-[15px] leading-7 whitespace-pre-wrap">{question.stem}</p>}
       {diagram ? (
         <div className="mt-3 space-y-2">
           <InteractiveDiagram
             diagram={diagram}
-            values={submitted ? question.selected_answers ?? diagramValues : diagramValues}
+            values={submitted ? question.selected_answers ?? blankValues : blankValues}
             results={submitted ? blankResults : null}
             readOnly={submitted}
-            onChange={(blankId, value) => onAnswer?.({ ...diagramValues, [blankId]: value })}
+            onChange={(blankId, value) => onAnswer?.({ ...blankValues, [blankId]: value })}
           />
           <p className="text-center text-xs text-dim">在图中的空格里直接填写答案，填完所有空后提交判卷。</p>
-          {submitted && question.blank_results && question.blank_results.length > 0 && (
-            <ul className="flex flex-wrap justify-center gap-1.5 text-xs">
-              {question.blank_results.map((item) => (
-                <li
-                  key={item.id}
-                  className={`rounded-lg px-2 py-1 ${
-                    item.is_correct
-                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-200'
-                      : 'bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-200'
-                  }`}
-                >
-                  {item.label}：{item.is_correct ? `${item.user_answer} ✓` : `${item.user_answer || '未填'} → 正确 ${item.correct_answer}`}
-                </li>
-              ))}
-            </ul>
-          )}
+        </div>
+      ) : fillBlank ? (
+        <div className="space-y-2">
+          <FillBlankQuestion
+            stem={question.stem}
+            blanks={blanks}
+            values={submitted ? question.selected_answers ?? blankValues : blankValues}
+            results={submitted ? blankResults : null}
+            readOnly={submitted}
+            onChange={(blankId, value) => onAnswer?.({ ...blankValues, [blankId]: value })}
+          />
+          <p className="text-center text-xs text-dim">在横线处填写答案，填完所有空后提交判卷。</p>
         </div>
       ) : (
         <>
@@ -125,6 +145,22 @@ function QuestionCard({
           </div>
         </>
       )}
+      {submitted && isBlankQuestion(question) && question.blank_results && question.blank_results.length > 0 && (
+        <ul className="mt-3 flex flex-wrap justify-center gap-1.5 text-xs">
+          {question.blank_results.map((item) => (
+            <li
+              key={item.id}
+              className={`rounded-lg px-2 py-1 ${
+                item.is_correct
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-200'
+                  : 'bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-200'
+              }`}
+            >
+              {item.label}：{item.is_correct ? `${item.user_answer} ✓` : `${item.user_answer || '未填'} → 正确 ${item.correct_answer}`}
+            </li>
+          ))}
+        </ul>
+      )}
       {submitted && (
         <div className="mt-3 space-y-2">
           {question.analysis && (
@@ -163,9 +199,7 @@ export function TrainingQuiz({
   const submitted = session.status === 'submitted'
   const answered = session.questions.filter((q) => {
     const value = answers[q.id]
-    if (isDiagramQuestion(q)) {
-      return !!q.diagram && !!value && typeof value === 'object' && diagramAnswersComplete(q.diagram, value)
-    }
+    if (isBlankQuestion(q)) return blankValuesComplete(q, value)
     return typeof value === 'string' && value.length > 0
   }).length
   const total = session.questions.length
@@ -188,7 +222,7 @@ export function TrainingQuiz({
       )}
       {session.questions.map((question, index) => {
         const current = submitted
-          ? isDiagramQuestion(question) ? question.selected_answers ?? {} : question.selected_option ?? undefined
+          ? isBlankQuestion(question) ? question.selected_answers ?? {} : question.selected_option ?? undefined
           : answers[question.id]
         return (
           <QuestionCard

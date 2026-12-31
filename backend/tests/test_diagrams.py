@@ -50,16 +50,25 @@ def _fake_diagram_llm(calls: list[dict] | None = None):
             payload = json.loads(user.split("\n")[1])
             kp_name = payload["知识点"]
             variant = payload.get("本题序号", 1)
-            if "图形" in kp_name or "数阵" in kp_name:
+            requested = payload.get("本题指定题型")
+            if requested == "diagram_fill" or (not requested and ("图形" in kp_name or "数阵" in kp_name)):
                 return {
                     "question_type": "diagram_fill",
                     "stem": f"{kp_name}训练题{variant}-{time.time_ns()}",
-                    "diagram_description": "三角形数阵，三个空位",
+                    "diagram_description": "三角形数阵，两个空位",
                     "blanks": [
                         {"label": "①", "answer": "3"},
                         {"label": "②", "answer": "5"},
                     ],
                     "analysis": "解析：①=3，②=5",
+                    "material_used": False,
+                }
+            if requested == "fill_blank":
+                return {
+                    "question_type": "fill_blank",
+                    "stem": f"{kp_name}填空题{variant}-{time.time_ns()}：12 + ___ = 20",
+                    "blanks": [{"label": "①", "answer": "8"}],
+                    "analysis": "解析：20-12=8",
                     "material_used": False,
                 }
             return {
@@ -76,7 +85,6 @@ def _fake_diagram_llm(calls: list[dict] | None = None):
             return {"explanations": {}}
         raise AssertionError(f"unexpected llm call: {system[:40]}")
     return fake
-
 
 def test_diagram_answer_matching_format_and_grade():
     assert diagrams.answer_matches(" ３ ", "3")
@@ -208,47 +216,63 @@ def test_training_diagram_generation_grade_and_archive(admin_client, monkeypatch
     session = started.json()["session"]
     assert session["status"] == "ready"
     assert len(session["questions"]) == 10
+    type_counts: dict[str, int] = {}
     for question in session["questions"]:
-        assert question["question_type"] == "diagram_fill"
+        type_counts[question["question_type"]] = type_counts.get(question["question_type"], 0) + 1
         assert "analysis" not in question
-        assert question["diagram"]["blanks"]
-        assert all("answer" not in blank for blank in question["diagram"]["blanks"])
+        if question["question_type"] == "diagram_fill":
+            assert question["diagram"]["blanks"]
+            assert all("answer" not in blank for blank in question["diagram"]["blanks"])
+        if question["question_type"] == "fill_blank":
+            assert question["blanks"]
+            assert all("answer" not in blank for blank in question["blanks"])
+    assert type_counts == {"single_choice": 5, "fill_blank": 3, "diagram_fill": 2}
 
-    first_id = session["questions"][0]["id"]
-    first_blank_id = session["questions"][0]["diagram"]["blanks"][0]["id"]
+    diagram_question = next(q for q in session["questions"] if q["question_type"] == "diagram_fill")
+    first_blank_id = diagram_question["diagram"]["blanks"][0]["id"]
     saved = admin_client.put("/api/training/daily/answers", json={
-        "answers": {first_id: {first_blank_id: "3"}},
+        "answers": {diagram_question["id"]: {first_blank_id: "3"}},
     })
     assert saved.status_code == 200, saved.text
-    assert saved.json()["session"]["answers"][first_id] == {first_blank_id: "3"}
+    assert saved.json()["session"]["answers"][diagram_question["id"]] == {first_blank_id: "3"}
 
     partial = admin_client.post("/api/training/daily/submit", json={
-        "answers": {first_id: {first_blank_id: "3"}},
+        "answers": {diagram_question["id"]: {first_blank_id: "3"}},
     })
     assert partial.status_code == 422
 
     raw_session = training_store.get_session(session["id"])
     raw_questions = raw_session["questions"]
-    answers: dict[str, dict[str, str]] = {}
+    answers: dict = {}
     for question in raw_questions:
-        answers[question["id"]] = {
-            blank["id"]: blank["answer"] for blank in question["diagram"]["blanks"]
-        }
-    wrong_question = raw_questions[1]
-    wrong_blank = wrong_question["diagram"]["blanks"][1]
-    answers[wrong_question["id"]][wrong_blank["id"]] = "99"
+        if question["question_type"] == "single_choice":
+            answers[question["id"]] = question["correct_option"]
+        elif question["question_type"] == "fill_blank":
+            answers[question["id"]] = {blank["id"]: blank["answer"] for blank in question["blanks"]}
+        else:
+            answers[question["id"]] = {
+                blank["id"]: blank["answer"] for blank in question["diagram"]["blanks"]
+            }
+    wrong_diagram = next(q for q in raw_questions if q["question_type"] == "diagram_fill")
+    wrong_diagram_blank = wrong_diagram["diagram"]["blanks"][1]
+    answers[wrong_diagram["id"]][wrong_diagram_blank["id"]] = "99"
+    wrong_fill = next(q for q in raw_questions if q["question_type"] == "fill_blank")
+    wrong_fill_blank = wrong_fill["blanks"][0]
+    answers[wrong_fill["id"]][wrong_fill_blank["id"]] = "99"
 
     submitted = admin_client.post("/api/training/daily/submit", json={"answers": answers})
     assert submitted.status_code == 200, submitted.text
     result_session = submitted.json()["session"]
     assert result_session["status"] == "submitted"
-    assert result_session["result"]["correct_count"] == 9
-    assert result_session["result"]["wrong_count"] == 1
-    public_wrong = next(q for q in result_session["questions"] if q["id"] == wrong_question["id"])
+    assert result_session["result"]["correct_count"] == 8
+    assert result_session["result"]["wrong_count"] == 2
+
+    public_wrong = next(q for q in result_session["questions"] if q["id"] == wrong_diagram["id"])
+    assert public_wrong["question_type"] == "diagram_fill"
     assert public_wrong["is_correct"] is False
     assert public_wrong["blank_results"][1]["is_correct"] is False
     assert public_wrong["blank_results"][1]["user_answer"] == "99"
-    assert public_wrong["blank_results"][1]["correct_answer"] == wrong_blank["answer"]
+    assert public_wrong["blank_results"][1]["correct_answer"] == wrong_diagram_blank["answer"]
     assert public_wrong["archived_mistake_id"]
     assert all("answer" not in blank for blank in public_wrong["diagram"]["blanks"])
 
@@ -260,4 +284,15 @@ def test_training_diagram_generation_grade_and_archive(admin_client, monkeypatch
     assert archived["student_answer"].endswith("=99")
     assert archived["correct_answer"] == "①=3，②=5"
     assert archived["explanation"]["answer_analysis"].startswith("解析：")
+
+    public_wrong_fill = next(q for q in result_session["questions"] if q["id"] == wrong_fill["id"])
+    assert public_wrong_fill["question_type"] == "fill_blank"
+    assert public_wrong_fill["is_correct"] is False
+    assert public_wrong_fill["blank_results"][0]["correct_answer"] == "8"
+    assert all("answer" not in blank for blank in public_wrong_fill["blanks"])
+    archived_fill = mistakes_store.get_mistake(public_wrong_fill["archived_mistake_id"])
+    assert archived_fill["type"] == "填空题"
+    assert archived_fill["diagram"] is None
+    assert archived_fill["student_answer"] == "①=99"
+    assert archived_fill["correct_answer"] == "①=8"
     assert knowledge_store.get_knowledge_point(kp["id"])["streak"] == 0

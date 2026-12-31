@@ -25,13 +25,50 @@ def _fake_training_llm(calls: list[dict] | None = None, *, needs_figure_variant:
         if calls is not None:
             calls.append({"system": system, "user": user})
         if "配图绘制助手" in system:
+            if "空位坐标" in user:
+                payload = json.loads(user.split("\n")[1])
+                blanks = payload["空格列表"]
+                return {
+                    "svg": SVG,
+                    "blanks": [
+                        {
+                            "id": f"b{index + 1}",
+                            "label": blank["label"],
+                            "x": 40 + index * 70,
+                            "y": 80,
+                            "width": 60,
+                            "height": 40,
+                            "answer": blank["answer"],
+                        }
+                        for index, blank in enumerate(blanks)
+                    ],
+                }
             return {"svg": SVG}
         if "出题老师" in system:
             payload = json.loads(user.split("\n")[1])
             kp_name = payload["知识点"]
             variant = payload.get("本题序号", 1)
+            requested = payload.get("本题指定题型")
             needs = needs_figure_variant == variant
+            if requested == "fill_blank":
+                return {
+                    "question_type": "fill_blank",
+                    "stem": f"{kp_name}填空题{variant}-{time.time_ns()}：12 + ___ = 20，___ = ?",
+                    "blanks": [{"label": "①", "answer": "8"}],
+                    "analysis": "填空解析：20-12=8",
+                    "material_used": False,
+                }
+            if requested == "diagram_fill":
+                return {
+                    "question_type": "diagram_fill",
+                    "stem": f"{kp_name}图形填空题{variant}-{time.time_ns()}",
+                    "diagram_description": "两个空格数阵图",
+                    "blanks": [{"label": "①", "answer": "3"}, {"label": "②", "answer": "5"}],
+                    "analysis": "图形解析：①=3，②=5",
+                    "material_used": False,
+                }
             return {
+                "question_type": "single_choice",
                 "stem": f"{kp_name}训练题{variant}-{time.time_ns()}",
                 "options": {"A": "1", "B": "2", "C": "3", "D": "4"},
                 "correct_option": "A",
@@ -44,7 +81,6 @@ def _fake_training_llm(calls: list[dict] | None = None, *, needs_figure_variant:
             return {"knowledge_point_id": None, "name": "测试知识点", "aliases": [], "definition": "测试"}
         raise AssertionError(f"unexpected llm call: {system[:30]}")
     return fake
-
 
 def _sync_generation(monkeypatch):
     monkeypatch.setattr(
@@ -132,23 +168,31 @@ def test_daily_start_answer_submit_schedule_and_archive(admin_client, monkeypatc
     assert session["status"] == "ready"
     assert len(session["questions"]) == 10
     counts = {}
+    type_counts: dict[str, int] = {}
     for q in session["questions"]:
         counts[q["knowledge_point"]] = counts.get(q["knowledge_point"], 0) + 1
+        type_counts[q["question_type"]] = type_counts.get(q["question_type"], 0) + 1
         assert "correct_option" not in q
         assert "analysis" not in q
+        if q["question_type"] in ("fill_blank", "diagram_fill"):
+            assert q["selected_answers"] == {}
     assert counts == {"排队问题": 5, "植树问题": 5}
-    # 至少一题按需配图生成 SVG
+    assert type_counts == {"single_choice": 5, "fill_blank": 3, "diagram_fill": 2}
+    # 至少一题按需配图生成 SVG（图形填空题）
     assert any(q["figure_svg"] == SVG for q in session["questions"])
-    # 出题提示包含知识点判别标准与素材规则
+    # 出题提示包含知识点判别标准、素材规则与指定题型
     assert any("知识点判别标准" in c["user"] for c in calls)
+    assert {json.loads(c["user"].split("\n")[1]).get("本题指定题型") for c in calls if "出题老师" in c["system"]} == {
+        "single_choice", "fill_blank", "diagram_fill",
+    }
 
     # 同一天再次开始返回同一套
     again = admin_client.post("/api/training/daily/start").json()["session"]
     assert again["id"] == session["id"]
 
-    # 保存草稿
-    draft = {q["id"]: "A" for q in session["questions"]}
+    # 保存草稿（第一题是单选题）
     first_id = session["questions"][0]["id"]
+    assert session["questions"][0]["question_type"] == "single_choice"
     saved = admin_client.put("/api/training/daily/answers", json={"answers": {first_id: "A"}})
     assert saved.status_code == 200
     assert saved.json()["session"]["answers"] == {first_id: "A"}
@@ -157,17 +201,28 @@ def test_daily_start_answer_submit_schedule_and_archive(admin_client, monkeypatc
     partial = admin_client.post("/api/training/daily/submit", json={"answers": {first_id: "A"}})
     assert partial.status_code == 422
 
-    # 排队全对，植树最后一题选错
-    answers = {q["id"]: "A" for q in session["questions"]}
-    wrong_q = [q for q in session["questions"] if q["knowledge_point"] == "植树问题"][-1]
-    answers[wrong_q["id"]] = "B"
+    # 按题型构造正确答案；排队全对，植树的一道选择题选错
+    raw_questions = training_store.get_session(session["id"])["questions"]
+    answers: dict = {}
+    for q in raw_questions:
+        if q["question_type"] == "single_choice":
+            answers[q["id"]] = q["correct_option"]
+        elif q["question_type"] == "fill_blank":
+            answers[q["id"]] = {b["id"]: b["answer"] for b in q["blanks"]}
+        else:
+            answers[q["id"]] = {b["id"]: b["answer"] for b in q["diagram"]["blanks"]}
+    wrong_raw = next(
+        q for q in raw_questions
+        if q["knowledge_point"] == "植树问题" and q["question_type"] == "single_choice"
+    )
+    answers[wrong_raw["id"]] = "B"
     submitted = admin_client.post("/api/training/daily/submit", json={"answers": answers})
     assert submitted.status_code == 200, submitted.text
     result_session = submitted.json()["session"]
     assert result_session["status"] == "submitted"
     assert result_session["result"]["correct_count"] == 9
     assert result_session["result"]["wrong_count"] == 1
-    wrong_result = next(q for q in result_session["questions"] if q["id"] == wrong_q["id"])
+    wrong_result = next(q for q in result_session["questions"] if q["id"] == wrong_raw["id"])
     assert wrong_result["is_correct"] is False
     assert wrong_result["correct_option"] == "A"
     assert wrong_result["analysis"]
@@ -187,7 +242,7 @@ def test_daily_start_answer_submit_schedule_and_archive(admin_client, monkeypatc
     assert archived["student_answer"] == "B"
     assert archived["correct_answer"] == "A"
     assert archived["explanation"]["answer_analysis"].startswith("选择 A")
-    assert archived["figure_svg"] == wrong_q["figure_svg"]
+    assert archived["figure_svg"] == wrong_result["figure_svg"]
 
     # 不能重复提交
     assert admin_client.post("/api/training/daily/submit", json={"answers": answers}).status_code == 409

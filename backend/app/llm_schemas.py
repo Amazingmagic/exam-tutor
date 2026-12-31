@@ -299,8 +299,10 @@ class TrainingQuestionSchema(_Model):
             return value
         normalized = dict(value)
         if not normalized.get("question_type"):
-            if normalized.get("diagram") or normalized.get("blanks") or normalized.get("diagram_description"):
+            if normalized.get("diagram") or normalized.get("diagram_description"):
                 normalized["question_type"] = "diagram_fill"
+            elif normalized.get("blanks"):
+                normalized["question_type"] = "fill_blank"
             else:
                 normalized["question_type"] = "single_choice"
         return normalized
@@ -309,11 +311,13 @@ class TrainingQuestionSchema(_Model):
     @classmethod
     def clean_question_type(cls, value):
         text = ("" if value is None else str(value)).strip().lower()
-        if text in ("diagram_fill", "diagram", "fill", "图形填空", "图形填空题"):
+        if text in ("diagram_fill", "diagram", "图形填空", "图形填空题"):
             return "diagram_fill"
+        if text in ("fill_blank", "blank", "fill", "填空题"):
+            return "fill_blank"
         if text in ("single_choice", "choice", "选择题", "单项选择题", "单选题"):
             return "single_choice"
-        raise ValueError("question_type 必须是 single_choice 或 diagram_fill")
+        raise ValueError("question_type 必须是 single_choice、fill_blank 或 diagram_fill")
 
     @field_validator("stem", mode="before")
     @classmethod
@@ -375,26 +379,36 @@ class TrainingQuestionSchema(_Model):
     def clean_flag(cls, value):
         return _clean_bool(value)
 
+    def _normalize_blank_labels(self, minimum: int, maximum: int, label: str) -> None:
+        if len(self.blanks) < minimum or len(self.blanks) > maximum:
+            raise ValueError(f"{label}必须包含 {minimum}～{maximum} 个空")
+        seen_labels: set[str] = set()
+        for index, blank in enumerate(self.blanks):
+            blank_label = blank.label or _BLANK_LABELS[index % len(_BLANK_LABELS)]
+            while blank_label in seen_labels:
+                blank_label = f"{blank_label}{index + 1}"
+            blank.label = blank_label
+            seen_labels.add(blank_label)
+
     @model_validator(mode="after")
     def validate_by_type(self):
         if self.question_type == "diagram_fill":
-            if not self.blanks:
-                raise ValueError("图形填空题必须包含 1～8 个空")
+            self._normalize_blank_labels(1, 8, "图形填空题")
             if not self.diagram_description:
                 raise ValueError("图形填空题必须填写 diagram_description")
-            if self.analysis == "":
-                self.analysis = ""
             self.options = None
             self.correct_option = None
             self.needs_figure = False
             self.figure_description = ""
-            seen_labels: set[str] = set()
-            for index, blank in enumerate(self.blanks):
-                label = blank.label or _BLANK_LABELS[index % len(_BLANK_LABELS)]
-                while label in seen_labels:
-                    label = f"{label}{index + 1}"
-                blank.label = label
-                seen_labels.add(label)
+            return self
+        if self.question_type == "fill_blank":
+            self._normalize_blank_labels(1, 4, "填空题")
+            self.options = None
+            self.correct_option = None
+            self.needs_figure = False
+            self.figure_description = ""
+            self.diagram_description = ""
+            self.diagram = None
             return self
         # 默认单选题：兼容旧输出
         self.question_type = "single_choice"
