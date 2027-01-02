@@ -64,6 +64,7 @@ function MistakeCard({
   const [explanation, setExplanation] = useState(question.explanation)
   const [explainState, setExplainState] = useState(question.explain_state)
   const [regeneratingExamples, setRegeneratingExamples] = useState(false)
+  const [regeneratingExplain, setRegeneratingExplain] = useState(false)
   const review = question.review
   const mastered = review?.mastered ?? false
   const attempts = question.review_attempts ?? []
@@ -147,6 +148,20 @@ function MistakeCard({
       setExplainState('queued')
     } catch (error) {
       toast(error instanceof ApiError ? error.message : '无法生成讲解，请重试', 'error')
+    }
+  }
+
+  async function regenerateExplanation() {
+    setRegeneratingExplain(true)
+    try {
+      const result = await api.regenerateExplanation(question.id)
+      setExplanation(null)
+      setExplainState(result.explain_state === 'generating' ? 'generating' : 'queued')
+      toast('AI 正在按当前题目和知识点重新生成讲解')
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : '重新生成讲解失败，请重试', 'error')
+    } finally {
+      setRegeneratingExplain(false)
     }
   }
 
@@ -315,8 +330,10 @@ function MistakeCard({
         <ExplanationCard
           question={{ explanation, explain_state: explainState }}
           onRequestExplain={() => void requestExplain()}
+          onRegenerateExplain={user.role !== 'student' ? () => void regenerateExplanation() : undefined}
           onRegenerateExamples={() => void regenerateExamples()}
           regenerating={regeneratingExamples}
+          regeneratingExplain={regeneratingExplain}
           pending={mutation.isPending}
         />
       </div>

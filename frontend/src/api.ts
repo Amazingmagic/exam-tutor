@@ -260,6 +260,8 @@ export const api = {
     request<{ ok: boolean }>(`/api/mistakes/${id}`, { method: 'DELETE' }),
   requestExplain: (id: number) =>
     request<{ explain_state: string }>(`/api/mistakes/${id}/explain`, { method: 'POST', body: '{}' }),
+  regenerateExplanation: (id: number) =>
+    request<{ explain_state: string }>(`/api/mistakes/${id}/explain/regenerate`, { method: 'POST', body: '{}' }),
   regenerateExamples: (id: number) =>
     request<{ mistake: Mistake }>(`/api/mistakes/${id}/examples/regenerate`, {
       method: 'POST',

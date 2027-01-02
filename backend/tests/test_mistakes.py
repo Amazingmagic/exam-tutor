@@ -248,6 +248,49 @@ def test_admin_knowledge_point_crud_merge_and_delete_guard(admin_client, monkeyp
     assert admin_client.delete(f"/api/admin/knowledge-points/{new_id}").status_code == 200
 
 
+def test_admin_kp_change_resets_explanation_and_manual_regenerate(admin_client, monkeypatch):
+    child = _create_child(admin_client)
+    kp1 = knowledge_store.create_knowledge_point("知识点甲")
+    kp2 = knowledge_store.create_knowledge_point("知识点乙")
+    mistake = mistakes_store.create_mistake(
+        knowledge_point_id=kp1["id"], student_id=child["id"], stem="测试讲解重生成",
+        correct_answer="1", student_answer="0",
+    )
+    raw = mistakes_store.raw_mistake(mistake["id"])
+    assert mistakes_store.write_explanation(
+        mistake["id"], int(raw["revision"]),
+        {"knowledge_point": "知识点甲", "answer_analysis": "旧讲解", "examples": []},
+    )
+    before = mistakes_store.get_mistake(mistake["id"])
+    assert before["explain_state"] == "done"
+    assert before["explanation"]["answer_analysis"] == "旧讲解"
+
+    changed = admin_client.patch(
+        f"/api/mistakes/{mistake['id']}", json={"knowledge_point_id": kp2["id"]},
+    )
+    assert changed.status_code == 200, changed.text
+    updated = changed.json()["mistake"]
+    assert updated["knowledge_point_id"] == kp2["id"]
+    assert updated["knowledge_point"] == "知识点乙"
+    assert updated["explanation"] is None
+    assert updated["explain_state"] == "queued"
+    assert updated["revision"] == before["revision"] + 1
+
+    # 模拟 AI 新讲解生成完成，再测试手动重新生成按钮背后接口
+    raw = mistakes_store.raw_mistake(mistake["id"])
+    assert mistakes_store.write_explanation(
+        mistake["id"], int(raw["revision"]),
+        {"knowledge_point": "知识点乙", "answer_analysis": "新讲解", "examples": []},
+    )
+    regenerated = admin_client.post(f"/api/mistakes/{mistake['id']}/explain/regenerate")
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.json()["explain_state"] == "queued"
+    after = mistakes_store.get_mistake(mistake["id"])
+    assert after["explanation"] is None
+    assert after["explain_state"] == "queued"
+    assert after["revision"] == updated["revision"] + 1
+
+
 def test_parent_cannot_manage_knowledge_points(admin_client, monkeypatch):
     _create_child(admin_client)
     parent_user, parent_password = _make_parent(admin_client)

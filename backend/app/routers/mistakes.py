@@ -380,6 +380,26 @@ def request_explain(mistake_id: int, user: dict = Depends(auth.get_current_user)
     return {"explain_state": "queued"}
 
 
+@router.post("/{mistake_id}/explain/regenerate")
+def regenerate_explanation(
+    mistake_id: int, user: dict = Depends(auth.require_teacher),
+):
+    """家长/管理员手动触发：丢弃现有讲解并让 AI 按当前题目与知识点重新生成。"""
+    security.hit(
+        f"explain-regenerate:{user['id']}", 20, 3600, "重新生成讲解过于频繁，请稍后再试",
+    )
+    mistake = auth.get_owned_mistake(mistake_id, user)
+    if mistake.get("explain_state") in ("queued", "generating"):
+        return {"explain_state": mistake["explain_state"]}
+    updated = mistakes_store.update_mistake(
+        mistake_id, fields={}, reset_explanation=True,
+    )
+    if updated is None:
+        raise HTTPException(404, "错题不存在")
+    workers.enqueue_explanations([mistake_id], priority=0)
+    return {"explain_state": "queued"}
+
+
 @router.post("/{mistake_id}/examples/regenerate")
 def regenerate_examples(mistake_id: int, user: dict = Depends(auth.get_current_user)):
     security.hit(f"examples:{user['id']}", 30, 3600, "换题过于频繁，请稍后再试")

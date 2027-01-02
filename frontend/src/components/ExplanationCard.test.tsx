@@ -93,3 +93,26 @@ it('renders generated svg figure for an example', () => {
   const image = screen.getByRole('img', { name: '应用题配图' })
   expect(image.getAttribute('src')?.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true)
 })
+
+it('offers a manual regenerate button when explanation exists', () => {
+  const onRegenerate = vi.fn()
+  render(
+    <ExplanationCard
+      question={question({ explanation: { answer_analysis: '旧讲解' }, explain_state: 'done' })}
+      onRequestExplain={() => {}}
+      onRegenerateExplain={onRegenerate}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: '重新生成讲解' }))
+  expect(onRegenerate).toHaveBeenCalledTimes(1)
+})
+
+it('hides the manual regenerate button for students', () => {
+  render(
+    <ExplanationCard
+      question={question({ explanation: { answer_analysis: '旧讲解' }, explain_state: 'done' })}
+      onRequestExplain={() => {}}
+    />,
+  )
+  expect(screen.queryByRole('button', { name: '重新生成讲解' })).not.toBeInTheDocument()
+})

@@ -97,14 +97,18 @@ export function ExplanationExamples({
 export function ExplanationCard({
   question,
   onRequestExplain,
+  onRegenerateExplain,
   onRegenerateExamples,
   regenerating = false,
+  regeneratingExplain = false,
   pending = false,
 }: {
   question: Pick<Mistake, 'explanation' | 'explain_state'>
   onRequestExplain: () => void
+  onRegenerateExplain?: () => void
   onRegenerateExamples?: () => void
   regenerating?: boolean
+  regeneratingExplain?: boolean
   pending?: boolean
 }) {
   const { explanation, explain_state } = question
@@ -112,9 +116,22 @@ export function ExplanationCard({
   if (explanation) {
     return (
       <div className="fade-up space-y-3.5 rounded-2xl border border-primary-200/70 bg-primary-50/40 p-4 dark:border-primary-900/50 dark:bg-primary-900/10">
-        <h4 className="flex items-center gap-1.5 text-sm font-bold text-primary-700 dark:text-primary-300">
-          <Icon name="sparkles" size={15} /> AI 讲解
-        </h4>
+        <div className="flex flex-wrap items-center gap-2">
+          <h4 className="flex items-center gap-1.5 text-sm font-bold text-primary-700 dark:text-primary-300">
+            <Icon name="sparkles" size={15} /> AI 讲解
+          </h4>
+          {onRegenerateExplain && (
+            <button
+              type="button"
+              onClick={onRegenerateExplain}
+              disabled={regeneratingExplain || pending}
+              title="让 AI 根据当前题目和知识点重新生成讲解（会替换现有讲解）"
+              className="ml-auto rounded-lg px-2 py-1 text-xs font-medium text-primary-700 transition-colors hover:bg-primary-50 disabled:opacity-60 dark:text-primary-300 dark:hover:bg-primary-950/40"
+            >
+              {regeneratingExplain ? '正在提交…' : '重新生成讲解'}
+            </button>
+          )}
+        </div>
         {SECTIONS.map(({ key, label, icon }) => {
           const text = explanation[key]
           if (!text) return null
