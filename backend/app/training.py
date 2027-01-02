@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +34,67 @@ class TrainingError(RuntimeError):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+
+
+_CHOICE_CONCLUSION_PATTERNS = (
+    re.compile(r"正确答案(?:是|为|应选|选|[:：])?\s*[（(]?\s*([A-D])(?![A-Za-z])"),
+    re.compile(r"(?:答案|应选|故选|选择|选)\s*[:：]?\s*[（(]?\s*([A-D])(?![A-Za-z])"),
+    re.compile(r"([A-D])\s*(?:项)?\s*(?:是|为)?\s*正确"),
+)
+
+
+def _ensure_training_consistency(data: dict) -> dict:
+    """校验并补全解析，保证判分答案与解析结论一致，避免前后矛盾。"""
+    analysis = str(data.get("analysis") or "").strip()
+    if data["question_type"] == "single_choice":
+        correct = str(data["correct_option"])
+        mentioned: set[str] = set()
+        for pattern in _CHOICE_CONCLUSION_PATTERNS:
+            for match in pattern.finditer(analysis):
+                mentioned.add(match.group(1).upper())
+        conflicts = sorted(letter for letter in mentioned if letter != correct)
+        if conflicts:
+            raise ValueError(
+                f"解析结论与正确答案不一致：correct_option={correct}，解析提到 {conflicts}"
+            )
+        if correct not in mentioned:
+            option_text = (data.get("options") or {}).get(correct, "")
+            prefix = f"正确答案是 {correct}（{option_text}）。"
+            analysis = f"{prefix}{analysis}".strip()
+        data["analysis"] = analysis
+        return data
+
+    if data["question_type"] in ("fill_blank", "diagram_fill"):
+        blanks = data.get("blanks") or []
+        matched_labels: set[str] = set()
+        for blank in blanks:
+            label = str(blank.get("label") or "")
+            answer = str(blank.get("answer") or "")
+            if not label:
+                continue
+            pattern = re.compile(
+                re.escape(label)
+                + r"[号]?\s*(?:处|空|格|内|里|中)?\s*(?:=|＝|为|是|填|应填|[:：])\s*"
+                + r"([^\s，。；,;、（）()]+)"
+            )
+            for match in pattern.finditer(analysis):
+                matched_labels.add(label)
+                if not diagrams.answer_matches(match.group(1), answer):
+                    raise ValueError(
+                        f"解析中 {label}={match.group(1)} 与标准答案 {answer} 不一致"
+                    )
+        if len(matched_labels) < len(blanks):
+            canonical = "，".join(
+                f"{blank.get('label') or ''}={blank.get('answer') or ''}"
+                for blank in blanks
+            )
+            prefix = f"答案：{canonical}。"
+            analysis = f"{prefix}{analysis}".strip()
+        data["analysis"] = analysis
+        return data
+
+    data["analysis"] = analysis
+    return data
 
 
 def _daily_question_types(count: int) -> list[str]:
@@ -173,6 +235,7 @@ def _generate_one(
                 max_tokens=3000,
             )
             data = llm_schemas.validate_training_question(res)
+            data = _ensure_training_consistency(data)
             if question_type and data["question_type"] != question_type:
                 raise ValueError(
                     f"指定题型 {question_type}，但模型返回 {data['question_type']}"

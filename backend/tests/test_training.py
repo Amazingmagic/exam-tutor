@@ -342,3 +342,49 @@ def test_comprehensive_start_submit_no_archive_no_schedule_and_no_restart_until_
     assert second.status_code == 200
     assert second.json()["session"]["id"] != session["id"]
     assert training_store.get_session(session["id"]) is None
+
+
+def test_training_analysis_consistency_validation():
+    choice = {
+        "question_type": "single_choice",
+        "options": {"A": "1", "B": "2", "C": "3", "D": "4"},
+        "correct_option": "A",
+        "analysis": "正确答案是 B（2），所以选 B。",
+    }
+    with pytest.raises(ValueError):
+        training._ensure_training_consistency(choice)
+
+    consistent = training._ensure_training_consistency({
+        **choice,
+        "analysis": "选择 A，因为 1 最小。",
+    })
+    assert consistent["analysis"].startswith("选择 A")
+
+    missing_answer = training._ensure_training_consistency({
+        **choice,
+        "analysis": "因为 1 最小。",
+    })
+    assert missing_answer["analysis"].startswith("正确答案是 A（1）。")
+
+    fill = {
+        "question_type": "fill_blank",
+        "blanks": [{"label": "①", "answer": "8"}],
+        "analysis": "①=9，所以答案是 9。",
+    }
+    with pytest.raises(ValueError):
+        training._ensure_training_consistency(fill)
+
+    normalized_fill = training._ensure_training_consistency({
+        "question_type": "fill_blank",
+        "blanks": [{"label": "①", "answer": "8"}],
+        "analysis": "解析：20-12=8",
+    })
+    assert normalized_fill["analysis"].startswith("答案：①=8。")
+
+    diagram = {
+        "question_type": "diagram_fill",
+        "blanks": [{"label": "①", "answer": "3"}, {"label": "②", "answer": "5"}],
+        "analysis": "解析：①=3，②=5。",
+    }
+    normalized_diagram = training._ensure_training_consistency(diagram)
+    assert normalized_diagram["analysis"].startswith("解析：①=3，②=5")

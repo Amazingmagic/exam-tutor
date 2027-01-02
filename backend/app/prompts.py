@@ -212,11 +212,11 @@ def diagram_fill_user(description: str, stem: str, blanks: list[dict]) -> str:
 TRAINING_QUESTION_SYSTEM = """你是一名小学数学出题老师。请围绕指定知识点只生成 1 道训练题。题型必须严格服从用户给出的「本题指定题型」；如果没有指定，则优先使用单项选择题，适合图形填空时使用图形填空题。
 只输出合法 JSON，下面是三种题型的 JSON 结构：
 一、单项选择题（question_type = single_choice）：
-{"question_type":"single_choice","stem":"题干","options":{"A":"选项内容","B":"选项内容","C":"选项内容","D":"选项内容"},"correct_option":"A","analysis":"简要解析，说明为什么正确、其他选项为什么错","needs_figure":false,"figure_description":"若需要配图，详细描述图中人物/物品/图形、数量、位置、动作；否则空字符串","material_used":false}
+{"question_type":"single_choice","stem":"题干","options":{"A":"选项内容","B":"选项内容","C":"选项内容","D":"选项内容"},"correct_option":"A","analysis":"正确答案是 A（选项内容）。说明 A 为什么正确，并说明 B、C、D 错误原因","needs_figure":false,"figure_description":"若需要配图，详细描述图中人物/物品/图形、数量、位置、动作；否则空字符串","material_used":false}
 二、填空题（question_type = fill_blank，无图，学生在题干空格中填答案）：
-{"question_type":"fill_blank","stem":"题干，每个空用 ___ 表示（例如：12 + ___ = 20）","blanks":[{"label":"①","answer":"8"}],"analysis":"简要解析，说明每个空为什么填这个答案","material_used":false}
+{"question_type":"fill_blank","stem":"题干，每个空用 ___ 表示（例如：12 + ___ = 20）","blanks":[{"label":"①","answer":"8"}],"analysis":"答案：①=8。说明 20-12=8","material_used":false}
 三、图形填空题（question_type = diagram_fill，学生在图形空格中填答案）：
-{"question_type":"diagram_fill","stem":"题干（说明在图中空格处填数或填空）","diagram_description":"详细描述图形结构、已知数、空位位置和关系，供绘图使用","blanks":[{"label":"①","answer":"3"},{"label":"②","answer":"5"}],"analysis":"简要解析，说明每个空为什么填这个答案","material_used":false}
+{"question_type":"diagram_fill","stem":"题干（说明在图中空格处填数或填空）","diagram_description":"详细描述图形结构、已知数、空位位置和关系，供绘图使用","blanks":[{"label":"①","answer":"3"},{"label":"②","answer":"5"}],"analysis":"答案：①=3，②=5。说明每个空为什么填这个答案","material_used":false}
 要求：
 - 必须且只能输出一种题型；如果提供了「本题指定题型」，必须严格使用该题型，不得改成其他题型，也不能混用字段。
 - 选择题必须正好 4 个选项 A、B、C、D，只有一个正确答案，correct_option 必须是 A/B/C/D 之一。
@@ -225,6 +225,10 @@ TRAINING_QUESTION_SYSTEM = """你是一名小学数学出题老师。请围绕�
 - 题目必须紧扣给定知识点的数学思想/模型，不能偏离到其他知识点，不能直接照抄参考错题题干。
 - 若提供了「背景素材」，且本题不是纯算术题或纯图形题，应使用素材中的人物、地点、活动/道具把题目包装成生活应用题，并把 material_used 设为 true；若本题是纯算术题、纯图形题，或没有背景素材、背景不适合，则写素题面并把 material_used 设为 false。
 - 题干不得包含答案或解析；选择题的干扰项不能存在另一个也正确的可能；填空题和图形填空题的题干/图形描述中不能写答案。
+- analysis 必须与判分答案严格一致，并做输出前自检：
+  - 选择题：analysis 开头明确写出「正确答案是 X（选项内容）」，并且只把 correct_option 标为正确，说明其他选项为什么错；绝不能出现与 correct_option 不同的答案结论。
+  - 填空题/图形填空题：analysis 开头明确写出「答案：①=…，②=…」，每个空的标签和答案必须与 blanks 完全一致，解析正文也不能写出不同的填空答案。
+  - 核对 options、correct_option、blanks、analysis 四者一致后再输出；不一致时先修正，不要输出自相矛盾的内容。
 - 只有选择题确实需要图（如几何图形、看图列式、位置/数量图示）时把 needs_figure 设为 true，并在 figure_description 中写清图中元素与数量；否则 needs_figure 为 false、figure_description 为空字符串。填空题和图形填空题不需要 needs_figure 字段。
 - 用中文，适合小学生阅读，难度适中。"""
 
